@@ -80,6 +80,7 @@ type ChatGPT interface {
 var ErrNoChatGPT = errors.New("chatgpt is not configured")
 
 type Bot struct {
+	Recruit           *RecruitBridge // nil の場合は従来どおり。
 	VerificationToken string
 	SlackAPI          SlackAPI
 	ChatGPT           ChatGPT
@@ -144,6 +145,7 @@ func (bot Bot) Webhook(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	signed := bot.Recruit != nil && bot.Recruit.verify(req)
 	payload := Payload{}
 	defer req.Body.Close()
 
@@ -165,6 +167,21 @@ func (bot Bot) Webhook(w http.ResponseWriter, req *http.Request) {
 		w.Write([]byte("ok"))
 		bot.spawn("onMention", func() { bot.onMention(payload) })
 	case payload.Event["type"] == string(slackevents.Message):
+		if bot.Recruit != nil && bot.Recruit.monitors(payload) {
+			if !signed {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			bot.Recruit.start(func(ctx context.Context) error { return bot.Recruit.receive(ctx, payload) })
+			return
+		}
+		// Private-channel events added for recruitment must never fall through
+		// to the public cross-channel translation handler.
+		if bot.Recruit != nil && payload.Event["channel_type"] == "group" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 		w.Write([]byte("ok"))
 		bot.spawn("onMessage", func() { bot.onMessage(payload) })

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -144,6 +145,10 @@ func main() {
 		ChatGPT:           slackbot.NewOpenAIChat(os.Getenv("OPENAI_API_KEY")),
 		// ローカル開発には Cloud Tasks が無いので Enqueuer を渡さない（同プロセス実行に落ちる）。
 		Enqueuer: focusEnqueuer(),
+	}
+	if err := bot.ConfigureRecruit(context.Background(), os.Getenv); err != nil {
+		// Never disable Hub's existing features because of an optional pilot.
+		log.Print("[recruit] 設定を確認できないため、リクルート機能を無効にしました")
 	}
 	r.With(smallBody).Post("/slack/events", bot.Webhook)
 	r.With(smallBody).Post("/slack/shortcuts", bot.Shortcuts)

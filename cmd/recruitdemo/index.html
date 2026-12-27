@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TRIAX ｜ リクルート台帳の更新デモ</title>
+<style>
+:root {
+  color-scheme:light; --navy:#0b2032; --ink:#172d43; --muted:#536981; --line:#d8e1eb;
+  --blue:#195bcc; --light:#eaf2ff; --paper:#fff; --green:#096c55; --mint:#ddf6eb;
+  --orange:#925000; --sand:#fff2d6;
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;
+  color:var(--ink); background:#f3f6fa;
+}
+* {box-sizing:border-box}
+body,h1,h2,h3,p,ol,blockquote {margin:0}
+button {font:inherit;font-weight:600;color:inherit;cursor:pointer;background:white;border:1px solid var(--line);border-radius:7px;padding:7px 14px;transition:background .16s,border .16s}
+button:hover {background:#edf4ff;border-color:#98b9e8}
+button:focus-visible,summary:focus-visible,[tabindex="0"]:focus-visible {outline:3px solid #e98518;outline-offset:3px}
+button:disabled {opacity:.5;cursor:default}
+button,td,th,p,h3,blockquote,li,span,div {overflow-wrap:anywhere}
+header {background:var(--navy);color:white}
+.wrap {width:min(1200px,94%);margin:auto}
+.top,.line,.brand,.section-head,.row,.identity,.who,.actions,.notice,.casebar {display:flex;align-items:center;gap:10px}
+.top,.line,.section-head,.row {justify-content:space-between}
+.top {min-height:60px;padding:10px 0}
+.brand {font-size:15px;font-weight:600}
+.brand strong {font-size:20px;letter-spacing:1.5px;font-style:italic;font-weight:900}
+.brand svg {width:29px;flex-shrink:0}
+.brand .division {border-left:1px solid #526372;padding-left:17px;margin-left:5px;color:#e4eef8}
+.notice {color:#e8f1fb;font-size:12px;gap:8px}
+.notice:before {content:"";background:#66d9b6;width:7px;height:7px;border-radius:50%;flex:none}
+main {padding:24px 0 40px}
+h1 {color:var(--navy);font-size:clamp(22px,2vw,28px);line-height:1.4;letter-spacing:-.4px}
+.intro {margin-top:4px;font-size:13px;color:var(--muted)}
+#restart {flex:none;display:flex;align-items:center;gap:6px;font-size:13px}
+#restart svg {width:16px;height:16px}
+.casebar {margin:19px 0 16px;gap:8px;flex-wrap:wrap}
+.casebar button {padding:7px 16px;color:#384f67;font-size:13px}
+.casebar button[aria-pressed=true] {color:#fff;background:var(--blue);border-color:var(--blue)}
+#grid {display:grid;grid-template-columns:minmax(0, .94fr) minmax(0, 1.25fr);gap:16px;align-items:stretch}
+.card {background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 3px #25375704;min-width:0}
+.section-head {min-height:55px;padding:13px 20px;border-bottom:1px solid #e5ebf1;flex-wrap:wrap;gap:6px}
+h2 {font-size:16px;line-height:1.6;display:flex;gap:10px;align-items:center;color:var(--navy)}
+.number {font:700 13px/1.35 ui-monospace,monospace;color:var(--blue);letter-spacing:.5px}
+.meta,.channel,.who,.sub,.hint,.role,.label {font-size:12px;color:var(--muted)}
+.channel {font-weight:600;letter-spacing:.12px}
+#source {padding:18px 20px}
+.identity {align-items:flex-start}
+.avatar {width:34px;height:34px;border-radius:8px;display:grid;place-items:center;flex:none;background:#e6edf6;color:#425b78}
+.avatar svg {width:21px;height:21px}
+.identity strong {color:var(--navy);font-weight:700}
+blockquote {margin-top:3px;line-height:1.8;white-space:pre-line;font-size:14px}
+#log {padding:0 20px 18px}
+#log h3 {border-top:1px solid #e4eaf0;padding:15px 0 10px;font-size:13px}
+ol {list-style:none;padding:0}
+li {position:relative;padding:0 0 10px 22px;color:#3a536b;font-size:13px;line-height:1.65}
+li:last-child {padding-bottom:0}
+li:before {position:absolute;content:"";top:7px;left:2px;width:6px;height:6px;background:#a2b8d1;border-radius:50%}
+li:not(:last-child):after {position:absolute;content:"";width:1px;background:#d2dce7;top:17px;left:4.5px;bottom:-2px}
+li:last-child:before {background:var(--blue);box-shadow:0 0 0 3px #e4eeff}
+li:last-child {color:var(--navy);font-weight:600}
+#pending {font-weight:700;background:var(--sand);color:var(--orange);font-size:12px;padding:2px 9px;border-radius:16px}
+#pending.done {background:var(--mint);color:var(--green)}
+#decisions {display:flex;flex-direction:column}
+.bot {display:flex;align-items:center;gap:10px;padding:14px 20px 2px}
+.bot .avatar {color:white;background:var(--blue)}
+.bot strong {font-size:14px}
+.bot .label {margin-left:6px;background:#eef2f7;border-radius:4px;font-size:10px;padding:2px 5px;font-weight:700}
+#requests {padding:10px 20px 16px;display:grid;align-content:start;gap:12px;flex:1}
+.request {border-left:3px solid #80adf6;padding:4px 0 4px 14px}
+.request h3 {font-size:14px;line-height:1.45}
+.row {gap:5px;flex-wrap:wrap}
+.role {font-weight:600}
+.compare {display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:6px 0 10px;font-size:14px;color:#45566b}
+.compare b {font-weight:700;color:#154caa;padding:1px 7px;background:var(--light);border-radius:5px}
+.compare .arrow {color:#6884a9}
+.actions {flex-wrap:wrap;gap:7px}
+.actions button {font-size:13px;min-height:34px;padding:5px 13px}
+.actions button.approve {background:#175ccc;border-color:#175ccc;color:white}
+.actions button.approve:hover {background:#1049a2}
+.actions button.simulate {border-color:transparent;padding:5px 2px;color:#456381;font-size:12px;background:none;text-decoration:underline;text-decoration-color:#bccada;text-underline-offset:3px;margin-left:auto}
+.actions button.simulate:hover {color:var(--blue);text-decoration-color:currentColor}
+.tip {font-size:12px;color:#516b85;line-height:1.6;margin:0 20px 16px;background:#f2f6fc;padding:9px 12px;border-radius:7px}
+.resolved {display:grid;place-content:center;justify-items:center;padding:25px 2px;text-align:center;gap:6px;color:var(--muted);font-size:13px}
+.resolved strong {color:var(--ink);font-size:16px}
+.resolved .check {width:42px;height:42px;display:grid;place-items:center;background:var(--mint);color:var(--green);border-radius:50%;margin-bottom:4px}
+.resolved svg {width:22px;stroke-width:2.25}
+#ledger {margin-top:16px;overflow:hidden}
+#ledger .section-head {border-bottom:0}
+.key {font-size:12px;font-weight:500;display:flex;gap:6px;align-items:center;color:var(--muted)}
+.key:before {content:"";width:11px;height:11px;border:1px solid #a8dfcb;background:#e3f7ef;border-radius:3px}
+table {border-collapse:collapse;width:100%;table-layout:fixed;text-align:left}
+thead {background:#f4f7fb}
+th,td {padding:11px 13px;border-top:1px solid #e3eaf1;font-size:13px;vertical-align:top}
+th {font-size:12px;font-weight:600;color:#526881;white-space:nowrap;padding-block:8px}
+th:first-child,td:first-child {padding-left:20px}
+th:last-child,td:last-child {padding-right:20px}
+th:nth-child(1) {width:16%}
+th:nth-child(2) {width:14%}
+th:nth-child(3) {width:15%}
+th:nth-child(4) {width:14%}
+th:nth-child(5) {width:12%}
+td b {font-size:14px}
+td .sub {display:block;margin-top:3px;font-size:11px}
+td .notes {max-height:135px;overflow:auto;white-space:pre-line;font-size:12px;line-height:1.7}
+td.changed {background:#e3f7ef;color:var(--green)}
+td.empty {color:#778697}
+td .status {display:inline-block;font-weight:600;background:var(--light);color:#224e86;padding:2px 7px;border-radius:5px;font-size:12px}
+td.changed .status {background:#caefdf;color:#096044}
+.foot {color:var(--muted);font-size:12px;margin-top:14px}
+.error {padding:12px 16px;background:#fff0ec;color:#952918;border:1px solid #f8c4ba;border-radius:8px;margin-bottom:12px}
+#loading {margin:28px auto;text-align:center;color:var(--muted)}
+.visually-hidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+[hidden] {display:none!important}
+@media(max-width:910px) {
+  #grid {grid-template-columns:1fr 1.2fr;gap:12px}
+  .casebar {gap:6px}
+  .casebar button {padding:7px 11px}
+  .section-head {padding:12px 14px}
+  #source {padding:14px}
+  #log {padding:0 14px 14px}
+  .bot {padding:12px 14px 0}
+  #requests {padding:12px 14px 14px}
+  .tip {margin:0 14px 12px}
+  th,td {padding:9px}
+  th:first-child,td:first-child {padding-left:14px}
+  th:last-child,td:last-child {padding-right:14px}
+}
+@media(max-width:760px) {
+  .wrap {width:calc(100% - 28px)}
+  .top {min-height:54px}
+  .brand strong {font-size:17px}
+  .brand .division {display:none}
+  .brand {gap:5px}
+  .notice {font-size:11px}
+  main {padding:18px 0 24px}
+  .line {align-items:flex-start}
+  .intro {margin-top:8px}
+  #restart {padding:6px 10px;font-size:12px}
+  .casebar {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:15px 0 12px}
+  .casebar button {padding:7px 2px;font-size:12px;min-height:38px}
+  #grid {grid-template-columns:1fr}
+  .section-head {min-height:48px}
+  #ledger {margin-top:12px}
+  .identity .avatar {width:29px;height:29px}
+  .request {padding-left:11px}
+  .actions button {min-height:39px}
+  .actions button.simulate {margin-left:0}
+  thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  table,tbody {display:block}
+  tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line)}
+  td,td:first-child,td:last-child {padding:9px 14px;border:0;display:block}
+  td:first-child,td:nth-child(2) {background:#f6f9fc}
+  td:last-child {grid-column:1/-1}
+  td:before {content:attr(data-label);display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+  td .notes {max-height:none}
+  td .sub {display:inline;margin-left:7px}
+}
+@media(max-width:390px) {
+  h1 {font-size:19px}
+  .casebar {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #restart {padding:6px 8px}
+  #restart svg {display:none}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M1 4h30l-3 5H17l-3 6h11L16 30 5 12h6l5 8h1l1-2H9L4 9h7l-1-1H3z" fill="#7cafff"/><path d="M2 4h28l-3 5h-9l-2 4-3 5-3-5 2-4H5z" fill="white"/></svg><strong>TRIAX</strong><span class="division">リクルート管理</span></div>
+  <div class="notice">ローカルデモ　外部送信なし</div>
+</div></header>
+<main class="wrap">
+  <div class="line">
+    <h1>Slackの報告を台帳に反映</h1>
+    <button id="restart" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5v6h6M5 10a8 8 0 1 1 1 7"/></svg>やり直す</button>
+  </div>
+  <p class="intro">報告例を選んで、斧田 三葉からの確認に答えてください。承認した項目が下の台帳に反映されます。</p>
+  <nav class="casebar" id="cases" aria-label="報告例を選ぶ"></nav>
+  <p id="loading" role="status">デモを準備しています…</p>
+  <noscript>ブラウザでJavaScriptを有効にしてください。</noscript>
+  <p id="error" class="error" role="alert" hidden></p>
+  <div id="view" hidden>
+    <div id="grid">
+      <section class="card" aria-labelledby="source-title">
+        <div class="section-head"><h2 id="source-title"><span class="number">01</span>元の報告</h2><span class="channel" id="channel"></span></div>
+        <div id="source"><div class="identity">
+          <span class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="7.5" r="3.7"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg></span>
+          <div><strong>部員</strong><blockquote id="post"></blockquote></div>
+        </div></div>
+        <div id="log"><h3>処理の履歴</h3><ol id="history"></ol></div>
+      </section>
+      <section class="card" id="decisions" aria-labelledby="review-title">
+        <div class="section-head"><h2 id="review-title"><span class="number">02</span>Slackでの確認</h2><span id="pending"></span></div>
+        <div class="bot"><span class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="6" width="18" height="15" rx="4"/><path d="M12 6V2M8.5 11v3m7-3v3M9 17h6" stroke-linecap="round"/></svg></span>
+          <div><strong>斧田 三葉</strong><span class="label">BOT</span><div class="channel">#demo_recruit_review</div></div>
+        </div>
+        <div id="requests" tabindex="-1"></div>
+        <p class="tip" id="tip"></p>
+      </section>
+    </div>
+    <section class="card" id="ledger" aria-labelledby="ledger-title">
+      <div class="section-head"><h2 id="ledger-title"><span class="number">03</span>進捗管理台帳</h2><span class="key">直前の操作で変わった欄</span></div>
+      <table aria-labelledby="ledger-title">
+        <thead><tr><th scope="col">選手名・区分</th><th scope="col">大学</th><th scope="col">連絡手段</th><th scope="col">進捗</th><th scope="col">主担当</th><th scope="col">備考・元の発言</th></tr></thead>
+        <tbody id="players"></tbody>
+      </table>
+    </section>
+    <p class="foot">架空の報告とAIの読み取り例を使っています。承認の判定と台帳の更新はブラウザ内で動作し、報告例を切り替えると初期状態に戻ります。</p>
+  </div>
+  <div class="visually-hidden" aria-live="polite" aria-atomic="true" id="feedback"></div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const cases = [
+    ['both', '進捗と主担当'], ['same', '記入済み'], ['ambiguous', '同姓の選手'],
+    ['new', '新規登録'], ['thread', 'スレッド返信'], ['unrelated', '対象外の投稿']
+  ];
+  let state = null;
+  let ready = false;
+  const array = v => Array.isArray(v) ? v : [];
+  function el(tag, text, css) {
+    const e = document.createElement(tag);
+    if (css) e.className = css;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+  function button(text, action, css) {
+    const b = el('button', text, css);
+    b.type = 'button';
+    b.addEventListener('click', action);
+    return b;
+  }
+  const buttons = new Map();
+  for (const [id, label] of cases) {
+    const b = button(label, () => run({action:'reset', scenario:id}));
+    b.disabled = true;
+    b.dataset.scenario = id;
+    buttons.set(id, b);
+    $('cases').append(b);
+  }
+  $('restart').addEventListener('click', () => run({action:'reset',scenario:state?.scenario || 'both'}));
+  function reportError(message) {
+    $('error').textContent = message || '';
+    $('error').hidden = !message;
+  }
+  function playerRow(p, before, highlight) {
+    const tr = el('tr');
+    const labels = ['選手名・区分','大学','連絡手段','進捗','主担当','備考・元の発言'];
+    ['name','university','contact','progress','owner','notes'].forEach((key,i) => {
+      const cell = el('td');
+      cell.dataset.label = labels[i];
+      if (highlight && (!before || p[key] !== before[key])) cell.classList.add('changed');
+      if (!p[key]) cell.classList.add('empty');
+      if (key === 'name') {
+        cell.append(el('b',p.name || '氏名未確認'),el('span',p.category,'sub'));
+      } else {
+        const node = el(key === 'notes' ? 'div' : 'span', p[key] || '—',
+          key === 'notes' ? 'notes' : key === 'progress' && p[key] ? 'status' : '');
+        cell.append(node);
+      }
+      tr.append(cell);
+    });
+    return tr;
+  }
+  function question(r) {
+    const article = el('article', null, 'request');
+    const top = el('div', null, 'row');
+    const title = r.title || ({owner:'主担当の変更',progress:'進捗の変更'})[r.field] || '内容の確認';
+    const heading = el('h3',title);
+    top.append(heading,el('span',r.actor,'role'));
+    article.append(top);
+    if (r.before || r.after) {
+      const delta = el('div',null,'compare');
+      delta.append(el('span',r.before || '未設定'),el('span','→','arrow'),el('b',r.after || '未設定'));
+      article.append(delta);
+    }
+    const actions = el('div',null,'actions');
+    actions.setAttribute('role','group');
+    actions.setAttribute('aria-label',title);
+    for (const opt of array(r.options)) {
+      const primary = /承認|登録する|反映する/.test(opt.label) && !/しない|見送/.test(opt.label);
+      const b = button(opt.label, () => run({action:'decide',id:r.id,value:opt.value}),primary ? 'approve' : '');
+      actions.append(b);
+    }
+    if (r.field === 'progress' || r.field === 'owner') {
+      const label = r.field === 'progress' ? '進捗' : '主担当';
+      actions.append(button(label + 'を先に手入力', () => run({action:'manual',id:r.id}),'simulate'));
+    }
+    if (!r.before && !r.after) actions.style.marginTop = '9px';
+    article.append(actions);
+    return article;
+  }
+  function draw(next, input) {
+    const previous = new Map(array(state?.players).map(p => [p.id,p]));
+    const pending = array(next.requests);
+    const log = array(next.history);
+    const reset = input.action === 'reset';
+    const restore = $('requests').contains(document.activeElement);
+    state = next;
+    for (const [id,b] of buttons) {
+      b.disabled = false;
+      b.setAttribute('aria-pressed',String(next.scenario === id));
+    }
+    $('view').hidden = false;
+    $('loading').hidden = true;
+    $('restart').disabled = false;
+    $('channel').textContent = next.channel ? '#' + String(next.channel).replace(/^#/,'') : 'Slack';
+    $('post').textContent = next.post || '';
+    $('pending').textContent = pending.length ? '確認待ち ' + pending.length + ' 件' : '確認待ちなし';
+    $('pending').className = pending.length ? '' : 'done';
+    $('history').replaceChildren(...log.map(t => el('li',t)));
+    $('requests').replaceChildren(...pending.map(question));
+    let hint = '';
+    if (!pending.length) {
+      const div = el('div',null,'resolved');
+      const check = el('div',null,'check');
+      check.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>';
+      const reason = next.scenario === 'same' ? '台帳と報告の内容が一致しています。'
+        : next.scenario === 'unrelated' ? 'リクルートに関係のない投稿は記録しません。'
+        : '左の処理履歴と下の台帳で結果を確認できます。';
+      div.append(check,el('strong',reset ? '追加の確認は不要です' : '確認が終わりました'),el('p',reason));
+      $('requests').append(div);
+    } else if (input.action === 'manual') {
+      hint = '手入力を再現しました。同じ項目を承認して、手入力が残ることを確認してください。';
+    } else if (pending.some(r => ['progress','owner'].includes(r.field))) {
+      hint = '項目ごとに判断できます。「先に手入力」を試すと、承認前に部員が台帳を編集した場合の動きを確認できます。';
+    } else if (next.scenario === 'ambiguous') {
+      hint = '対象の選手が分かるまで、備考を含めて台帳を変更しません。';
+    } else if (next.scenario === 'new') {
+      hint = '登録を承認したあと、進捗と主担当は別々に確認します。';
+    }
+    $('tip').textContent = hint;
+    $('tip').hidden = !hint;
+    $('players').replaceChildren(...array(next.players).map(p => playerRow(p,previous.get(p.id),!reset)));
+    if (!array(next.players).length) {
+      const tr = el('tr'), td = el('td','該当する選手はいません。');
+      td.colSpan = 6;
+      tr.append(td);
+      $('players').append(tr);
+    }
+    document.querySelector('.key').hidden = reset || !$('players').querySelector('.changed');
+    reportError(next.error);
+    $('feedback').textContent = [log[log.length-1],$('pending').textContent].filter(Boolean).join('。');
+    if (restore) $('requests').focus({preventScroll:true});
+  }
+  function run(input) {
+    try {
+      const next = JSON.parse(window.triaxRecruit(JSON.stringify(input)));
+      if (!next || typeof next !== 'object') throw Error();
+      if (next.error && !next.scenario) {
+        reportError(next.error);
+        return;
+      }
+      draw(next,input);
+    } catch {
+      $('loading').hidden = true;
+      reportError('処理を完了できませんでした。ブラウザでファイルを開き直してください。');
+    }
+  }
+  function boot() {
+    if (ready || typeof window.triaxRecruit !== 'function') return;
+    ready = true;
+    run({action:'reset',scenario:'both'});
+  }
+  window.addEventListener('recruitReady',boot);
+  boot();
+})();
+</script>
+<!--GO_RUNTIME-->
+</body>
+</html>

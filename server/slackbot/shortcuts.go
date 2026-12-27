@@ -30,10 +30,22 @@ func postSlackJSON(responseURL, text string) {
 // TODO: 名前は正しくない
 func (bot Bot) Shortcuts(w http.ResponseWriter, req *http.Request) {
 
+	signed := bot.Recruit != nil && bot.Recruit.verify(req)
 	req.ParseForm()
 	payload := slack.InteractionCallback{}
 	if err := json.Unmarshal([]byte(req.Form.Get("payload")), &payload); err != nil {
 		w.WriteHeader(200)
+		return
+	}
+
+	// 備品管理の block_actions にリクルート操作を流さない。署名された POST 本文だけを使う。
+	if isRecruitAction(payload) {
+		if !signed || len(req.PostForm["payload"]) != 1 || req.PostForm.Get("payload") != req.Form.Get("payload") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		bot.Recruit.start(func(ctx context.Context) error { return bot.Recruit.decide(ctx, payload) })
 		return
 	}
 
