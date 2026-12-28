@@ -40,3 +40,8 @@ package-lock.json
 # App
 __tests__
 dev
+
+# Generated deployment configuration
+secrets*.yaml
+gha-creds-*.json
+RECRUIT_PROD_CONFIG.private.json

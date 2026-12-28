@@ -46,19 +46,21 @@ type Source struct {
 	ChannelName, ClarificationURL                                       string
 }
 type Fact struct {
-	Name       string `json:"name"`
-	University string `json:"university"`
-	Team       string `json:"team"`
-	Category   string `json:"category"`
-	Contact    string `json:"contact"`
-	Progress   string `json:"progress"`
-	Owner      string `json:"owner"`
-	Summary    string `json:"summary"`
-	Quote      string `json:"quote"`
-	Question   string `json:"question"`
-	FullName   bool   `json:"full_name"`
-	Current    bool   `json:"current"`
-	New        bool   `json:"new"`
+	// The invitation adapter populates this only after checking the evidence.
+	Invitation Invitation `json:"-"`
+	Name       string     `json:"name"`
+	University string     `json:"university"`
+	Team       string     `json:"team"`
+	Category   string     `json:"category"`
+	Contact    string     `json:"contact"`
+	Progress   string     `json:"progress"`
+	Owner      string     `json:"owner"`
+	Summary    string     `json:"summary"`
+	Quote      string     `json:"quote"`
+	Question   string     `json:"question"`
+	FullName   bool       `json:"full_name"`
+	Current    bool       `json:"current"`
+	New        bool       `json:"new"`
 }
 type Option struct {
 	Label string `json:"label"`

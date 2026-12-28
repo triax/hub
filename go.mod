@@ -3,6 +3,7 @@ module github.com/triax/hub
 go 1.26.3
 
 require (
+	cloud.google.com/go/compute/metadata v0.9.0
 	cloud.google.com/go/datastore v1.24.0
 	cloud.google.com/go/storage v1.62.2
 	github.com/go-chi/chi/v5 v5.4.0
@@ -13,6 +14,7 @@ require (
 	github.com/otiai10/largo v0.0.0-20211018055848-29754d2f6231
 	github.com/otiai10/marmoset v0.7.0
 	github.com/slack-go/slack v0.29.0
+	golang.org/x/text v0.41.0
 	google.golang.org/api v0.280.0
 )
 
@@ -20,7 +22,6 @@ require (
 	cel.dev/expr v0.25.2 // indirect
 	cloud.google.com/go/auth v0.20.0 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
-	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	cloud.google.com/go/iam v1.7.0 // indirect
 	cloud.google.com/go/monitoring v1.24.3 // indirect
 	github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp v1.33.0 // indirect
@@ -70,7 +71,6 @@ require (
 	golang.org/x/net v0.58.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
 	golang.org/x/xerrors v0.0.0-20220907171357-04be3eba64a2 // indirect
 	google.golang.org/genproto v0.0.0-20260319201613-d00831a3d3e7 // indirect
 	google.golang.org/grpc v1.83.2 // indirect

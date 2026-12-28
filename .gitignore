@@ -30,3 +30,7 @@ coverage.*.txt
 .zygarde
 .playwright-mcp
 .playwright-cli/
+
+# Generated deployment configuration
+secrets.recruit.yaml
+RECRUIT_PROD_CONFIG.private.json

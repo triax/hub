@@ -1,0 +1,11 @@
+
+# Included once in the full cron.yaml by the opt-in production workflow.
+- description: Daily recruitment counts
+  url: /tasks/recruit/daily
+  target: default
+  schedule: everyday 09:00
+  timezone: Asia/Tokyo
+  retry_parameters:
+    job_retry_limit: 4
+    min_backoff_seconds: 30
+    max_backoff_seconds: 300

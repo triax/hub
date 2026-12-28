@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 	"unicode"
@@ -21,6 +22,9 @@ clarification は担当者からの補足です。元の報告と矛盾すると
 
 - 不明な文字列は空文字、不明な真偽値は false。複数人は一人ずつ分け、誰の話か曖昧なら推測せず question で尋ねる。
 - name は選手の氏名。姓だけなら姓のみで full_name は false。所属チーム team、大学 university、主担当 owner は原文の表記を抜き出す。敬称を除く。紹介者や投稿者を主担当にしない。category は学生または社会人と確認できる場合だけ。
+- owner は主担当を誰にするか明記された場合だけ抽出する。選手本人の名前を入れない。担当の記載がなければ必ず空文字。
+- 1人についての短い報告では、氏名、実際の連絡手段、結果が分かる一続きの文を quote に含める。直近の連絡手段を示す語も省かない。日程や結果だけに切り詰めない。summary もその原文から抜き出す。
+- team はクラブ名・競技チーム名のみ。大学名があるだけなら university にだけ入れ、team は空文字。大学名だけで学生・社会人を決めず、明示がなければ category は空文字。
 - new は名簿外・未登録・新規登録と明言された場合だけ。新しい話題や初回の連絡では false。
 - quote は text から一人の事実を裏付ける連続した原文をそのまま抜き出す（最大240文字）。summary は備考用の短い要旨。個人の電話番号、アドレス、URL、IDは含めない。
 - contact は本人との連絡手段。current はその手段で実際に連絡し、直近だと明確な場合だけ true。候補や予定、伝聞、古い履歴、連絡先の交換だけなら false。個人LINEの部員報告は LINE。個人インスタはインスタ公式にしない。未コンタクトは未接触が明確な場合だけ。
@@ -43,7 +47,20 @@ var recruitFields = map[string]any{
 	"new":        map[string]any{"type": "boolean"},
 }
 
-var recruitSchema = strictObject(map[string]any{"facts": arrayOf(strictObject(recruitFields))})
+func mentionsOwner(s string) bool {
+	return strings.Contains(s, "担当") || strings.Contains(s, "引き継")
+}
+
+// 担当交代の記載がない報告では、候補者の名前を主担当として返せないようにする。
+// 共有しているスキーマは書き換えない。
+func recruitSchemaFor(src recruit.Source) map[string]any {
+	fields := recruitFields
+	if !mentionsOwner(src.Text) && !mentionsOwner(src.Clarification) {
+		fields = maps.Clone(recruitFields)
+		fields["owner"] = enumField("")
+	}
+	return strictObject(map[string]any{"facts": arrayOf(strictObject(fields))})
+}
 
 // 連絡先そのものやリンクは不要。置換箇所を含む引用を自動記録しない。
 var recruitPrivate = regexp.MustCompile(`(?i)<[^>\n]+>|https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}|(?:\+81|0)\d{1,4}[-ー ]?\d{1,4}[-ー ]?\d{4}\b|(?:xox[baprs]-|xapp-|sk-)[a-z0-9_\-]{12,}`)
@@ -67,7 +84,7 @@ func (bot Bot) ExtractRecruit(ctx context.Context, src recruit.Source) ([]recrui
 		Model:  chatModelLight,
 		System: []string{recruitInstructions},
 		User:   string(input),
-		Schema: &ChatJSONSchema{Name: "recruit_facts", Schema: recruitSchema},
+		Schema: &ChatJSONSchema{Name: "recruit_facts", Schema: recruitSchemaFor(src)},
 	})
 	if err != nil {
 		for _, safe := range []error{ErrNoChatGPT, context.Canceled, context.DeadlineExceeded} {
@@ -87,7 +104,7 @@ func (bot Bot) ExtractRecruit(ctx context.Context, src recruit.Source) ([]recrui
 	facts := make([]recruit.Fact, 0, len(envelope["facts"]))
 	for _, raw := range envelope["facts"] {
 		var f recruit.Fact
-		if !validRecruitFields(raw) || json.Unmarshal(raw, &f) != nil || !groundRecruitFact(&f, src) {
+		if !validRecruitFields(raw) || json.Unmarshal(raw, &f) != nil || !groundRecruitFact(&f, src, len(envelope["facts"]) == 1) {
 			return nil, errRecruitFacts
 		}
 		facts = append(facts, f)
@@ -145,7 +162,36 @@ var recruitUncertain = regexp.MustCompile(`行けそう|行けるかも|行け�
 var recruitUntouched = regexp.MustCompile(`未コンタクト|未接触|未連絡|まだ連絡していない`)
 var recruitRegistration = regexp.MustCompile(`名簿外|未登録|新規登録|名簿に(いな|載っていな|ない)|台帳に(いな|な|載っていな)`)
 
-func groundRecruitFact(f *recruit.Fact, src recruit.Source) bool {
+// 結果しか引用されなかった場合、同じ人の返信が直前に明記された一文だけを補う。
+// 親投稿や他人の文、古い連絡、伏せた情報を引用に紛れ込ませない。
+var reportLabel = regexp.MustCompile(`^【[^【】。！？\r\n]{1,24}】[ 　]*`)
+var directReply = regexp.MustCompile(`^(?:さん|君|選手)?から(?:LINE|ライン|メール|公式インスタ|インスタ公式)で(?:返事|返信|連絡)が(?:あり|来て|届き|あって)[、,] *$`)
+
+func completeReplyQuote(f *recruit.Fact, text string) {
+	medium := recruitMedium[f.Contact]
+	if !f.Current || !f.FullName || f.Name == "" || medium == nil || medium.MatchString(f.Quote) || f.Question != "" {
+		return
+	}
+	start, rest, found := strings.Cut(text, f.Name)
+	if !found || strings.Contains(rest, f.Name) || recruitHistorical.MatchString(text) {
+		return
+	}
+	before, tail, ok := strings.Cut(rest, f.Quote)
+	if !ok || !directReply.MatchString(before) || !medium.MatchString(before) || strings.TrimSpace(tail) != "" {
+		return
+	}
+	// 姓名の一部や別の選手の報告に不完全な引用を付けない。
+	start = reportLabel.ReplaceAllString(start, "")
+	if start != "" && (f.University == "" || start != f.University+"の") {
+		return
+	}
+	quote := f.Name + before + f.Quote
+	if utf8.RuneCountInString(quote) <= 240 && !recruitPrivate.MatchString(quote) && !strings.Contains(quote, "〔省略〕") {
+		f.Quote, f.Summary = quote, quote
+	}
+}
+
+func groundRecruitFact(f *recruit.Fact, src recruit.Source, single bool) bool {
 	if strings.TrimSpace(f.Quote) == "" || !strings.Contains(src.Text, f.Quote) {
 		return false
 	}
@@ -162,6 +208,17 @@ func groundRecruitFact(f *recruit.Fact, src recruit.Source) bool {
 	if f.Name == "" {
 		f.FullName = false
 	}
+	// 学生名簿には大学名の列だけがある。同じ大学名が二重に返っても別チームとみなさない。
+	if f.Category == "学生" && f.University != "" && normalize(f.Team) == normalize(f.University) {
+		f.Team = ""
+	}
+	// 大学名だけから学生と決めると、同じ大学の卒業生を候補から外してしまう。
+	if f.Category != "" && !strings.Contains(evidence, f.Category) {
+		f.Category = ""
+	}
+	if single {
+		completeReplyQuote(f, src.Text)
+	}
 	// 希望、仮予定、取り消しのみでは確定・実績に進めない。矛盾がある場合は人に問い合わせる。
 	confirmed := f.Progress == "練習参加予定" || f.Progress == "練習参加済み" || f.Progress == "入部済み"
 	if confirmed && src.Clarification == "" && recruitUncertain.MatchString(f.Quote) {
@@ -171,7 +228,8 @@ func groundRecruitFact(f *recruit.Fact, src recruit.Source) bool {
 		}
 	}
 	// 回答対象者と報告者は別人の可能性がある。「担当」の記載がない投稿から引き継ぎを提案しない。
-	if f.Owner != "" && !strings.Contains(src.Text+src.Clarification, "担当") && !strings.Contains(src.Text+src.Clarification, "引き継") {
+	ownerContext := mentionsOwner(f.Quote) || mentionsOwner(src.Clarification) || (single && mentionsOwner(src.Text))
+	if f.Owner != "" && (normalize(f.Owner) == normalize(f.Name) || !ownerContext) {
 		f.Owner = ""
 	}
 	// 自動反映される備考にはモデルが作った新しい事実を混ぜない。

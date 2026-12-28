@@ -46,6 +46,14 @@ func init() {
 }
 
 func main() {
+	if os.Getenv("GAE_SERVICE") == "recruit" {
+		handler, err := slackbot.NewProductionWorker(context.Background(), os.Getenv)
+		if err != nil {
+			log.Fatal("[recruit] dedicated runtime configuration invalid")
+		}
+		log.Fatal(http.ListenAndServe(":"+os.Getenv("PORT"), filters.RequireGAECron(handler)))
+		return
+	}
 
 	marmoset.UseTemplate(tpl)
 
@@ -191,6 +199,7 @@ func main() {
 	cron.Get("/equips/remind/report", tasks.EquipsRemindReportAfterEvent)
 	cron.Get("/equips/scan-unreported", tasks.EquipsScanUnreported)
 	cron.Get("/condition/form", tasks.ConditionFrom)
+	cron.Get("/recruit/daily", bot.RecruitDaily)
 	cron.Post("/focus", bot.FocusTask)         // slackbot.FocusTaskURI（Cloud Tasks から POST）
 	cron.Post("/premortem", bot.PremortemTask) // slackbot.PremortemTaskURI（focus と同じキューを共用）
 	r.Mount("/tasks", cron)

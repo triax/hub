@@ -1,0 +1,10 @@
+runtime: go126
+env: standard
+service: recruit
+includes:
+- secrets.recruit.yaml
+
+handlers:
+- url: /tasks/recruit/.+
+  script: auto
+  login: admin

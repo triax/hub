@@ -133,3 +133,88 @@ func TestExtractRecruitTentative(t *testing.T) {
 		t.Fatalf("tentative report promoted: %+v err=%v", got, err)
 	}
 }
+
+func TestRecruitSingleReplyHasCompleteEvidence(t *testing.T) {
+	const ending = "来週の練習参加が確定しました。"
+	const report = "【練習】青葉大学の鈴木 陸さんからLINEで返事があり、" + ending
+	base := recruit.Fact{Name: "鈴木 陸", University: "青葉大学", Owner: "鈴木 陸", FullName: true, Quote: ending, Summary: ending, Contact: "LINE", Current: true, Progress: "練習参加予定"}
+	for _, tc := range []struct {
+		name, msg   string
+		multi, want bool
+	}{
+		{"direct", report, false, true},
+		{"earlier", "先月の" + report, false, false},
+		{"not this person", "山田さんからLINEで返事があり、鈴木 陸さんは" + ending, false, false},
+		{"another sentence", "鈴木 陸さんからLINEで返事がありました。" + ending, false, false},
+		{"unrelated prefix", "別の報告。【練習】" + strings.TrimPrefix(report, "【練習】"), false, false},
+		{"more than one person", report, true, false},
+		{"conflicting channel", strings.Replace(report, "LINE", "メール", 1), false, false},
+		{"future", "鈴木 陸さんへLINEで連絡する予定で、" + ending, false, false},
+		{"negative", "鈴木 陸さんからLINEで返事がなく、" + ending, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := []recruit.Fact{base}
+			if !strings.Contains(tc.msg, base.University) {
+				facts[0].University = ""
+			}
+			if tc.multi {
+				facts = append(facts, recruit.Fact{Name: "鈴木 陸", Quote: ending})
+			}
+			m := &fakeChatGPT{reply: recruitModelReply(t, facts...)}
+			got, err := (Bot{ChatGPT: m}).ExtractRecruit(t.Context(), recruit.Source{Text: tc.msg})
+			if err != nil || len(got) != len(facts) || got[0].Owner != "" || got[0].Current != tc.want {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if tc.want && (!strings.Contains(got[0].Summary, "LINEで返事") || !strings.Contains(report, got[0].Quote)) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+func TestRecruitOwnerSchemaIsRequestScoped(t *testing.T) {
+	owner := func(src recruit.Source) map[string]any {
+		a := recruitSchemaFor(src)["properties"].(map[string]any)["facts"].(map[string]any)
+		return a["items"].(map[string]any)["properties"].(map[string]any)["owner"].(map[string]any)
+	}
+	empty := owner(recruit.Source{Text: "練習参加が決まりました。"})
+	if e, ok := empty["enum"].([]any); !ok || len(e) != 1 || e[0] != "" {
+		t.Fatal(empty)
+	}
+	for _, s := range []recruit.Source{{Text: "主担当は田中さんへ交代"}, {Clarification: "田中さんに引き継ぎます"}} {
+		if _, ok := owner(s)["enum"]; ok {
+			t.Fatal("unrelated request lost the owner field")
+		}
+	}
+}
+
+func TestRecruitUniversityAndTeam(t *testing.T) {
+	const msg = "青葉大学の鈴木 陸さん、所属チームは港クラブです。"
+	for _, tc := range []struct{ category, team, want string }{
+		{"学生", "青葉大学", ""},
+		{"学生", "港クラブ", "港クラブ"},
+		{"社会人", "青葉大学", "青葉大学"},
+	} {
+		f := recruit.Fact{Name: "鈴木 陸", FullName: true, Quote: msg, Category: tc.category, University: "青葉大学", Team: tc.team}
+		got, err := (Bot{ChatGPT: &fakeChatGPT{reply: recruitModelReply(t, f)}}).ExtractRecruit(t.Context(), recruit.Source{Text: msg})
+		if err != nil || len(got) != 1 || got[0].Team != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestRecruitCategoryRequiresEvidence(t *testing.T) {
+	for _, tc := range []struct{ prefix, want string }{
+		{"", ""}, {"学生の", "学生"}, {"社会人の", "社会人"},
+	} {
+		msg := tc.prefix + "青葉大学の鈴木 陸さんが練習に参加しました。"
+		category := tc.want
+		if category == "" {
+			category = "学生"
+		}
+		f := recruit.Fact{Name: "鈴木 陸", FullName: true, Quote: msg, Category: category, University: "青葉大学", Progress: "練習参加済み"}
+		got, err := (Bot{ChatGPT: &fakeChatGPT{reply: recruitModelReply(t, f)}}).ExtractRecruit(t.Context(), recruit.Source{Text: msg})
+		if err != nil || len(got) != 1 || got[0].Category != tc.want || got[0].Progress != f.Progress {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}

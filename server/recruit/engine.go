@@ -168,7 +168,7 @@ func (e *Engine) handle(ctx context.Context, s Source, facts []Fact, out *Result
 		return nil
 	}
 	for _, f := range facts {
-		if !validFact(f) || strings.TrimSpace(f.Quote) == "" || !strings.Contains(s.Text, f.Quote) {
+		if !validFact(f) || !f.Invitation.valid(f) || strings.TrimSpace(f.Quote) == "" || !strings.Contains(s.Text, f.Quote) {
 			return ErrInvalid
 		}
 	}
@@ -212,6 +212,16 @@ func (e *Engine) handle(ctx context.Context, s Source, facts []Fact, out *Result
 		default:
 			q.Field = Clarify
 			q.Title = f.Name + "さんの氏名・所属と、名簿に登録済みかどうかを教えてください"
+			if f.Invitation.Kind != "" && len(names) == 0 && f.FullName {
+				switch f.Category {
+				case "":
+					q.Title = f.Name + "さんは学生ですか、社会人ですか？ 在学中の大学か所属チームも分かれば教えてください"
+				case "学生":
+					q.Title = f.Name + "さんの大学名を教えてください"
+				case "社会人":
+					q.Title = f.Name + "さんの所属チームを教えてください"
+				}
+			}
 			e.ask(out, q)
 		}
 	}
@@ -263,6 +273,9 @@ func note(s Source, f Fact) string {
 	if s.ChannelName != "" {
 		channel = "#" + s.ChannelName
 	}
+	if f.Invitation.Kind != "" {
+		return f.Invitation.line(s, f, when, channel)
+	}
 	if s.ClarificationURL != "" {
 		summary += " （確認の返信 " + s.ClarificationURL + "）"
 	}
@@ -270,7 +283,7 @@ func note(s Source, f Fact) string {
 }
 
 func (e *Engine) record(ctx context.Context, s Source, f Fact, p Player, out *Result) error {
-	if strings.Contains(p.Notes, s.URL) {
+	if loggedSource(p.Notes, s.URL) {
 		out.log("元の発言はすでに記録されています")
 	} else {
 		// Only replace an explicitly robot-recorded medium with a newer report.

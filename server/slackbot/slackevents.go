@@ -80,6 +80,7 @@ type ChatGPT interface {
 var ErrNoChatGPT = errors.New("chatgpt is not configured")
 
 type Bot struct {
+	production        *prodIngress
 	Recruit           *RecruitBridge // nil の場合は従来どおり。
 	VerificationToken string
 	SlackAPI          SlackAPI
@@ -139,13 +140,14 @@ func (bot Bot) Webhook(w http.ResponseWriter, req *http.Request) {
 
 	// Slack は 3 秒以内に応答が無いと同じイベントを再送する。再送を処理すると
 	// 要約や翻訳が二重に投稿されるので、200 を返して黙って捨てる。
-	if req.Header.Get("X-Slack-Retry-Num") != "" {
+	retry := req.Header.Get("X-Slack-Retry-Num") != ""
+	if retry && bot.production == nil {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
 		return
 	}
 
-	signed := bot.Recruit != nil && bot.Recruit.verify(req)
+	signed := bot.production.verify(req) || bot.Recruit != nil && bot.Recruit.verify(req)
 	payload := Payload{}
 	defer req.Body.Close()
 
@@ -154,6 +156,14 @@ func (bot Bot) Webhook(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if bot.production != nil && payload.Event["channel"] == bot.production.channel && payload.Event["type"] == "message" {
+		bot.production.receive(w, req, payload, signed)
+		return
+	}
+	if retry {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	if payload.Token != bot.VerificationToken {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -178,7 +188,7 @@ func (bot Bot) Webhook(w http.ResponseWriter, req *http.Request) {
 		}
 		// Private-channel events added for recruitment must never fall through
 		// to the public cross-channel translation handler.
-		if bot.Recruit != nil && payload.Event["channel_type"] == "group" {
+		if (bot.production != nil || bot.Recruit != nil) && payload.Event["channel_type"] == "group" {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
