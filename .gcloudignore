@@ -13,6 +13,8 @@
 .git
 .gitignore
 .github
+# Temporary credentials from the GitHub Actions auth step
+gha-creds-*.json
 
 client/*
 !client/dest
