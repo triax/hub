@@ -100,13 +100,22 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := w.now()
-	if !Due(now, k) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	var stage string
+	var sent int
+	var err error
+	switch {
+	case Due(now, k):
+		stage, sent, err = w.run(ctx, now, k)
+	case k == Week:
+		// A manual run outside the weekly window verifies the deployed
+		// credentials without a reservation, AI request or Slack post.
+		stage, err = w.checkConnections(ctx)
+	default:
 		rw.WriteHeader(http.StatusNoContent)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
-	defer cancel()
-	stage, sent, err := w.run(ctx, now, k)
 	// Do not log response bodies, credentials, spreadsheet contents or IDs.
 	log.Printf("recruit-reminder job=%s stage=%s sent=%d failed=%t", k, stage, sent, err != nil)
 	if err != nil {
@@ -114,6 +123,17 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.WriteHeader(http.StatusNoContent)
+}
+
+func (w *worker) checkConnections(ctx context.Context) (string, error) {
+	ledger, err := ReadLedger(ctx, w.svc, w.book)
+	if err != nil {
+		return "check-ledger", err
+	}
+	if _, err := w.targets(ctx, ledger); err != nil {
+		return "check-destination", err
+	}
+	return "check-ok", nil
 }
 
 func (w *worker) targets(ctx context.Context, ledger Ledger) (Targets, error) {

@@ -238,3 +238,27 @@ func TestDeliveryRequiresVerifiedDestination(t *testing.T) {
 		t.Fatal("valid weekly delivery failed")
 	}
 }
+
+func TestOffScheduleWeekCheckReadsOnly(t *testing.T) {
+	w, f := mockWorker(t, time.Date(2027, 1, 4, 9, 15, 0, 0, JST))
+	w.key = "unused"
+	// The mock ledger has people who would be notified in the normal window.
+	if jobStatus(w, Week) != 204 || f.reads != 1 {
+		t.Fatal("missing connection check")
+	}
+	f.doc.Sheets[2].Data[0].RowData = f.doc.Sheets[2].Data[0].RowData[:1]
+	if jobStatus(w, Week) != 204 || f.reads != 2 {
+		t.Fatal("empty ledger skipped destination check")
+	}
+	f.badChannel = true
+	if jobStatus(w, Week) != 500 || f.reads != 3 {
+		t.Fatal("failed destination check should surface")
+	}
+	f.doc.Sheets[2].Data[0].RowData = nil
+	if jobStatus(w, Week) != 500 || f.reads != 3 {
+		t.Fatal("invalid ledger should stop before Slack")
+	}
+	if len(f.reserved) != 0 || len(f.posts) != 0 {
+		t.Fatal("check wrote to production")
+	}
+}
