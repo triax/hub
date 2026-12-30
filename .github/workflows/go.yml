@@ -16,6 +16,12 @@ jobs:
       uses: actions/setup-go@v5
       with:
         go-version: 1.25
+    - name: Set up Ruby for reminder tests
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.3'
+    - name: Test isolated reminder release
+      run: ruby scripts/test-recruit-reminder-release.rb
     - name: Build
       run: go build -v ./...
     - name: Test

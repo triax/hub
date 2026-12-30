@@ -26,6 +26,14 @@ jobs:
       run: go get -v -t -d ./...
     - name: Test
       run: go test -v -cover -race
+    - name: Test recruitment reminders
+      run: go test -race ./server/recruitreminder ./cmd/recruit-reminder
+    - name: Set up Ruby for reminder tests
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '3.3'
+    - name: Test isolated reminder release
+      run: ruby scripts/test-recruit-reminder-release.rb
 
   js-test:
     name: JavaScript Test
@@ -79,6 +87,24 @@ jobs:
       shell: bash
       env:
         APP_SECRETS_PROD_YAML: ${{ secrets.APP_SECRETS_PROD_YAML }}
+    - name: Deploy isolated recruitment reminder
+      if: vars.RECRUIT_REMINDER_ENABLED == 'true'
+      shell: bash
+      env:
+        RECRUIT_REMINDER_CONFIG_JSON: ${{ secrets.RECRUIT_REMINDER_CONFIG_JSON }}
+      run: |
+        set -euo pipefail
+        umask 077
+        worker="$(mktemp -d "$RUNNER_TEMP/recruit-reminder.XXXXXXXX")"
+        trap 'rm -rf -- "$worker"' EXIT
+        project="$(gcloud config get-value project 2>/dev/null)"
+        ruby scripts/recruit-reminder-release.rb "$worker" "$project"
+        unset RECRUIT_REMINDER_CONFIG_JSON
+        cd "$worker"
+        if ! gcloud app deploy ./app.yaml --project="$project" --quiet --no-cache >/dev/null 2>&1; then
+          echo "::error::Reminder deployment failed. Check App Engine and Cloud Build in Google Cloud."
+          exit 1
+        fi
     - name: Deploy PROD
       run: gcloud app deploy ./app.yaml --quiet --no-cache
     - name: Deploy CRON
