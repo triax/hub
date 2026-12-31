@@ -19,6 +19,7 @@ import (
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
 	"github.com/triax/hub/server"
+	"github.com/triax/hub/server/instagramdm"
 	"github.com/triax/hub/server/models"
 	"github.com/triax/hub/server/observability"
 
@@ -181,6 +182,16 @@ func (bot Bot) onURLVerification(w http.ResponseWriter, payload Payload) {
 	w.Write([]byte(payload.Challenge))
 }
 
+// Instagram通知への停止依頼は、DM通知サービスがスレッドの履歴から
+// 送信者と対象期間を確認する。通常のメンション応答や翻訳には渡さない。
+func isInstagramStop(channel, threadTS, text string) bool {
+	if threadTS == "" || channel == "" || channel != os.Getenv("INSTAGRAM_DM_STOP_CHANNEL") {
+		return false
+	}
+	botID := os.Getenv("INSTAGRAM_DM_STOP_BOT")
+	return botID != "" && instagramdm.IsStopCommand(text, botID)
+}
+
 // onMention は Webhook がハンドラ復帰後の goroutine から呼ぶ。そのため
 // *http.Request / http.ResponseWriter を引数に取らない — req.Context() は
 // この時点で既に cancel 済みで、w への書き込みも無効だからである（#665）。
@@ -190,6 +201,9 @@ func (bot Bot) onMention(payload Payload) {
 	buf := bytes.NewBuffer(nil)
 	json.NewEncoder(buf).Encode(payload.Event)
 	json.NewDecoder(buf).Decode(&event)
+	if isInstagramStop(event.Channel, event.ThreadTimeStamp, event.Text) {
+		return
+	}
 
 	// Tokenize は本文が空（添付のみのメンション、編集イベント等）だと
 	// 長さ 0 を返す。先に長さを見てから先頭のメンション部分を落とす（#664）。
@@ -225,6 +239,9 @@ func (bot Bot) onMessage(payload Payload) {
 	buf := bytes.NewBuffer(nil)
 	json.NewEncoder(buf).Encode(payload.Event)
 	json.NewDecoder(buf).Decode(&event)
+	if isInstagramStop(event.Channel, event.ThreadTimeStamp, event.Text) {
+		return
+	}
 
 	switch event.SubType {
 	case "bot_message", "message_changed", "message_deleted", "channel_join":
