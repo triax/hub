@@ -1,17 +1,15 @@
 package recruitreminder
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/triax/hub/server/slackapi"
 )
 
 // Slack is bound to one workspace, bot and channel by deployment settings.
@@ -39,75 +37,8 @@ func (s Slack) configured() bool {
 // Don't propagate URL, request, response or transport errors into logs. Slack
 // can include message text, profile data and private metadata even in errors.
 func (s Slack) request(ctx context.Context, endpoint string, params url.Values, body any, out any) error {
-	method := http.MethodGet
-	var payload []byte
-	switch endpoint {
-	case "auth.test", "conversations.info", "conversations.members":
-	case "chat.postMessage":
-		method = http.MethodPost
-		var err error
-		payload, err = json.Marshal(body)
-		if err != nil {
-			return errSlackAPI
-		}
-	default:
-		return errSlackAPI
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://slack.com/api/"+endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return errSlackAPI
-	}
-	req.URL.RawQuery = params.Encode()
-	req.Header.Set("Authorization", "Bearer "+s.Token)
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	}
-	// No OAuth forwarding on redirects or persistent cookie jar.
-	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if s.HTTP != nil {
-		client.Transport = s.HTTP.Transport
-		if s.HTTP.Timeout > 0 && s.HTTP.Timeout < client.Timeout {
-			client.Timeout = s.HTTP.Timeout
-		}
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		return errSlackAPI
-	}
-	// A 429 explicitly rejects the post. Retry once only when Slack gives a
-	// single, short delay. Never repeat a request whose delivery is unknown.
-	if method == http.MethodPost && res.StatusCode == http.StatusTooManyRequests {
-		res.Body.Close()
-		values := res.Header.Values("Retry-After")
-		if len(values) != 1 {
-			return errSlackAPI
-		}
-		seconds, err := strconv.Atoi(values[0])
-		if err != nil || seconds < 1 || seconds > 15 || strconv.Itoa(seconds) != values[0] {
-			return errSlackAPI
-		}
-		select {
-		case <-ctx.Done():
-			return errSlackAPI
-		case <-time.After(time.Duration(seconds) * time.Second):
-		}
-		if ctx.Err() != nil {
-			return errSlackAPI
-		}
-		retry := req.Clone(ctx)
-		retry.Body = io.NopCloser(bytes.NewReader(payload))
-		res, err = client.Do(retry)
-		if err != nil {
-			return errSlackAPI
-		}
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return errSlackAPI
-	}
-	const maxSize = 2 << 20
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil || len(data) > maxSize || json.Unmarshal(data, out) != nil {
+	client := slackapi.Client{Token: s.Token, Channel: s.Channel, HTTP: s.HTTP, Timeout: 15 * time.Second, AuthGET: true, Retry429: true}
+	if client.Request(ctx, endpoint, params, body, out) != nil {
 		return errSlackAPI
 	}
 	return nil

@@ -204,3 +204,18 @@ func TestStoreRejectsInvalidRequests(t *testing.T) {
 		t.Fatal("invalid generation")
 	}
 }
+
+func TestDevTokenIsolation(t *testing.T) {
+	called := false
+	s := makeMockStore(t, func(r *http.Request) (*http.Response, error) {
+		called = true
+		if r.URL.Path != "/v1/projects/example-only/secrets/instagram-dm-token-dev/versions/latest:access" {
+			t.Fatal("DEVの取得先が不正")
+		}
+		return nil, errors.New("検証用")
+	})
+	s.dev = true
+	if _, err := s.Token(t.Context()); !called || err == nil {
+		t.Fatal("本番への代替取得は禁止")
+	}
+}

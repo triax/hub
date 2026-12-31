@@ -9,7 +9,7 @@ import (
 
 func TestEnvironmentBoundary(t *testing.T) {
 	const raw = `{"team":"T00000001","channel":"C00000001","channel_name":"private-testing","bot_user":"U00000001","leads":["U00000002","U00000003"],"project":"example-only","instagram_id":"12345","instagram_username":"example.team","bucket":"example-dm-state","mode":"check"}`
-	cfg := map[string]string{"INSTAGRAM_DM_CONFIG_JSON": raw, "GOOGLE_CLOUD_PROJECT": "example-only", "GAE_SERVICE": "instagram-dm", "SLACK_BOT_USER_OAUTH_TOKEN": "example", "OPENAI_API_KEY": "example"}
+	cfg := map[string]string{"INSTAGRAM_DM_CONFIG_JSON": raw, "GOOGLE_CLOUD_PROJECT": "example-only", "GAE_SERVICE": "default", "HUB_DM_MODE": "check", "SLACK_BOT_USER_OAUTH_TOKEN": "example", "OPENAI_API_KEY": "example"}
 	env := func(k string) string { return cfg[k] }
 	if c, e := parseConfig(env); e != nil || c.Mode != "check" || c.ChannelName != "private-testing" {
 		t.Fatalf("valid configuration rejected %v", e)
@@ -63,35 +63,17 @@ func TestOnlyCronCanRequestSync(t *testing.T) {
 	}
 }
 
-type waitingVault struct {
-	syncMemory
-	issue error
-}
-
-func (s *waitingVault) Token(context.Context) (string, error) { return "", s.issue }
-func TestStandbyIsOnlyForTheFirstActivation(t *testing.T) {
-	for _, tt := range []struct {
-		mode            string
-		issue, slackErr error
-		gen             int64
-		status          int
-	}{
-		{"live", errUnprovisioned, nil, 0, 204},
-		{"live", errUnprovisioned, nil, 1, 503},
-		{"live", errUnprovisioned, errVerify, 0, 503},
-		{"live", errDMToken, nil, 0, 503},
-		{"check", errUnprovisioned, nil, 0, 503},
-	} {
-		st := &waitingVault{issue: tt.issue}
-		st.generation = tt.gen
-		slack := &syncFixture{verifyErr: tt.slackErr}
-		h := worker{cloud: st, cfg: config{Mode: tt.mode}, slack: slack}
+func TestNoCredentialFailsClosed(t *testing.T) {
+	for _, mode := range []string{"check", "live"} {
+		st := &noToken{}
+		slack := &syncFixture{}
+		h := worker{cloud: st, cfg: config{Mode: mode}, slack: slack}
 		r := httptest.NewRequest("GET", "/tasks/instagram-dm/sync", nil)
 		r.Header.Set("X-AppEngine-Cron", "true")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != tt.status || len(st.writes) > 0 || len(slack.posts) > 0 || w.Body.Len() != 0 {
-			t.Fatalf("standby failed %v status=%d", tt, w.Code)
+		if w.Code != 503 || len(st.writes) > 0 || len(slack.posts) > 0 || w.Body.Len() != 0 {
+			t.Fatalf("認証情報なし %s", mode)
 		}
 	}
 }

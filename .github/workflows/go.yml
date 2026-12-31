@@ -20,10 +20,8 @@ jobs:
       uses: ruby/setup-ruby@v1
       with:
         ruby-version: '3.3'
-    - name: Test isolated reminder release
-      run: ruby scripts/test-recruit-reminder-release.rb
-    - name: Test isolated Instagram DM release
-      run: ruby scripts/test-instagram-dm-release.rb
+    - name: 通知の配備構成を検証
+      run: ruby scripts/test-notification-release.rb
     - name: Build
       run: go build -v ./...
     - name: Test

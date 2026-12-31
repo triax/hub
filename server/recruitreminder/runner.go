@@ -34,8 +34,9 @@ func parseConfig(env func(string) string) (config, error) {
 	var c config
 	d := json.NewDecoder(strings.NewReader(env("RECRUIT_REMINDER_CONFIG_JSON")))
 	d.DisallowUnknownFields()
-	if d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF ||
-		env("GAE_SERVICE") != "recruit-reminder" || c.Project != env("GOOGLE_CLOUD_PROJECT") ||
+	if (env("HUB_RECRUIT_MODE") != "check" && env("HUB_RECRUIT_MODE") != "live") ||
+		d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF ||
+		(env("GAE_SERVICE") != "default" && env("GAE_SERVICE") != "dev") || c.Project != env("GOOGLE_CLOUD_PROJECT") ||
 		!regexp.MustCompile("^[a-z][a-z0-9-]{4,28}[a-z0-9]$").MatchString(c.Project) ||
 		!regexp.MustCompile("^[A-Za-z0-9_-]{20,120}$").MatchString(c.Spreadsheet) ||
 		!regexp.MustCompile("^T[A-Z0-9]{8,13}$").MatchString(c.Team) ||
@@ -54,19 +55,20 @@ func parseConfig(env func(string) string) (config, error) {
 }
 
 type worker struct {
-	book  string
-	leads [2]string
-	key   string
-	svc   *sheets.Service
-	slack Slack
-	now   func() time.Time
+	checkOnly bool
+	book      string
+	leads     [2]string
+	key       string
+	svc       *sheets.Service
+	slack     Slack
+	now       func() time.Time
 	// The Monday evening reminder and summary can arrive together.
 	sendMu   sync.Mutex
 	nextSend time.Time
 	interval time.Duration
 }
 
-// NewHandler is only installed in the dedicated App Engine service.
+// NewHandler は既存HubのCronルーターからのみ呼び出す。
 // There is no interactive endpoint and no caller-supplied destination or date.
 func NewHandler(ctx context.Context, env func(string) string) (http.Handler, error) {
 	c, err := parseConfig(env)
@@ -78,7 +80,8 @@ func NewHandler(ctx context.Context, env func(string) string) (http.Handler, err
 		return nil, errConfig
 	}
 	return &worker{
-		book: c.Spreadsheet, leads: [2]string(c.Leads), key: env("OPENAI_API_KEY"),
+		checkOnly: env("HUB_RECRUIT_MODE") == "check",
+		book:      c.Spreadsheet, leads: [2]string(c.Leads), key: env("OPENAI_API_KEY"),
 		svc: svc, now: time.Now, interval: 1100 * time.Millisecond,
 		slack: Slack{Team: c.Team, Channel: c.Channel, ChannelName: c.ChannelName,
 			BotUser: c.BotUser, Token: env("SLACK_BOT_USER_OAUTH_TOKEN")},
@@ -89,7 +92,7 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// App Engine strips externally supplied cron headers. The service's
 	// app.yaml also restricts the task routes to login: admin.
 	if r.Method != http.MethodGet || r.Header.Get("X-Appengine-Cron") != "true" ||
-		len(r.Header.Values("X-Appengine-Cron")) != 1 || r.URL.RawQuery != "" {
+		len(r.Header.Values("X-Appengine-Cron")) != 1 || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 {
 		rw.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -106,7 +109,7 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	var sent int
 	var err error
 	switch {
-	case Due(now, k):
+	case !w.checkOnly && Due(now, k):
 		stage, sent, err = w.run(ctx, now, k)
 	case k == Week:
 		// A manual run outside the weekly window verifies the deployed

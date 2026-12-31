@@ -78,6 +78,15 @@ jobs:
       shell: bash
       env:
         APP_SECRETS_DEV_YAML: ${{ secrets.APP_SECRETS_DEV_YAML }}
+    - name: 通知設定と実行アカウントの検証
+      env:
+        HUB_DM_MODE: ${{ vars.HUB_DEV_DM_MODE }}
+        HUB_DM_SHA256: ${{ vars.HUB_DEV_DM_SHA256 }}
+        HUB_RECRUIT_MODE: ${{ vars.HUB_DEV_RECRUIT_MODE }}
+        HUB_RECRUIT_SHA256: ${{ vars.HUB_DEV_RECRUIT_SHA256 }}
+        INSTAGRAM_DM_CONFIG_JSON: ${{ secrets.INSTAGRAM_DM_CONFIG_JSON_DEV }}
+        RECRUIT_REMINDER_CONFIG_JSON: ${{ secrets.RECRUIT_REMINDER_CONFIG_JSON_DEV }}
+      run: ruby scripts/notification-release.rb dev "$(gcloud config get-value project)"
     - name: Deploy DEV
       run: gcloud app deploy ./app.dev.yaml --quiet --no-cache
     - name: Deploy Index
