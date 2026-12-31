@@ -1,0 +1,6 @@
+# 本番の Instagram 通知が有効な場合だけ cron.yaml に追加。
+- description: Instagramの新着DMと未返信の確認
+  url: /tasks/instagram-dm/sync
+  target: instagram-dm
+  schedule: every 2 minutes
+  timezone: Asia/Tokyo

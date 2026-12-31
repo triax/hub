@@ -28,12 +28,16 @@ jobs:
       run: go test -v -cover -race
     - name: Test recruitment reminders
       run: go test -race ./server/recruitreminder ./cmd/recruit-reminder
+    - name: Test Instagram DM notifications
+      run: go test -race ./server/instagramdm ./cmd/instagram-dm
     - name: Set up Ruby for reminder tests
       uses: ruby/setup-ruby@v1
       with:
         ruby-version: '3.3'
     - name: Test isolated reminder release
       run: ruby scripts/test-recruit-reminder-release.rb
+    - name: Test isolated Instagram DM release
+      run: ruby scripts/test-instagram-dm-release.rb
 
   js-test:
     name: JavaScript Test
@@ -103,6 +107,24 @@ jobs:
         cd "$worker"
         if ! gcloud app deploy ./app.yaml --project="$project" --quiet --no-cache >/dev/null 2>&1; then
           echo "::error::Reminder deployment failed. Check App Engine and Cloud Build in Google Cloud."
+          exit 1
+        fi
+    - name: Deploy isolated Instagram DM notifications
+      if: vars.INSTAGRAM_DM_ENABLED == 'true'
+      shell: bash
+      env:
+        INSTAGRAM_DM_CONFIG_JSON: ${{ secrets.INSTAGRAM_DM_CONFIG_JSON }}
+      run: |
+        set -euo pipefail
+        umask 077
+        worker="$(mktemp -d "$RUNNER_TEMP/instagram-dm.XXXXXXXX")"
+        trap 'rm -rf -- "$worker"' EXIT
+        project="$(gcloud config get-value project 2>/dev/null)"
+        ruby scripts/instagram-dm-release.rb "$worker" "$project"
+        unset INSTAGRAM_DM_CONFIG_JSON
+        cd "$worker"
+        if ! gcloud app deploy ./app.yaml --project="$project" --quiet --no-cache >/dev/null 2>&1; then
+          echo "::error::Instagram DM deployment failed. Check App Engine and Cloud Build in Google Cloud."
           exit 1
         fi
     - name: Deploy PROD

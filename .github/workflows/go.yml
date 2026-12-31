@@ -22,6 +22,8 @@ jobs:
         ruby-version: '3.3'
     - name: Test isolated reminder release
       run: ruby scripts/test-recruit-reminder-release.rb
+    - name: Test isolated Instagram DM release
+      run: ruby scripts/test-instagram-dm-release.rb
     - name: Build
       run: go build -v ./...
     - name: Test
