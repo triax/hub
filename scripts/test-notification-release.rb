@@ -40,18 +40,21 @@ class NotificationReleaseTest < Minitest::Test
 
   def test_cron
     original = YAML.safe_load(File.read('cron.yaml')).fetch('cron')
-    %w[off check].repeated_permutation(4) do |dm, book, dev_dm, dev_book|
-      app, vars, jobs = release('prod', @env.merge('HUB_DM_MODE' => dm, 'HUB_RECRUIT_MODE' => book,
+    %w[off check live].repeated_permutation(4) do |dm, book, dev_dm, dev_book|
+      app, vars, jobs = release('prod', @env.merge('INSTAGRAM_DM_CONFIG_JSON' => DM.merge('mode' => dm).to_json,
+                                                  'HUB_DM_MODE' => dm, 'HUB_RECRUIT_MODE' => book,
                                                   'HUB_DEV_DM_MODE' => dev_dm, 'HUB_DEV_RECRUIT_MODE' => dev_book))
       assert_equal "#{PROJECT}@appspot.gserviceaccount.com", app['service_account']
       assert_equal original, jobs.shift(original.length)
-      assert_equal dm == 'check', vars.key?('INSTAGRAM_DM_CONFIG_JSON')
-      assert_equal book == 'check', vars.key?('RECRUIT_REMINDER_CONFIG_JSON')
-      refute vars.key?('INSTAGRAM_DM_STOP_CHANNEL')
+      assert_equal dm != 'off', vars.key?('INSTAGRAM_DM_CONFIG_JSON')
+      assert_equal book != 'off', vars.key?('RECRUIT_REMINDER_CONFIG_JSON')
+      assert_equal dm == 'live', vars.key?('INSTAGRAM_DM_STOP_CHANNEL')
       expected = []
       [['default', '/tasks/', dm, book], ['dev', '/tasks/dev/', dev_dm, dev_book]].each do |target, base, ig, ledger|
-        expected << [target, base + 'instagram-dm/sync', 'every 2 minutes'] if ig == 'check'
+        dm_base = ig == 'check' ? base + 'check/' : base
+        expected << [target, dm_base + 'instagram-dm/sync', 'every 2 minutes'] unless ig == 'off'
         next if ledger == 'off'
+        base += 'check/' if ledger == 'check'
         { 'week' => 'every monday 09:00', 'meal' => 'everyday 12:00', 'eve' => 'everyday 18:00',
           'follow' => 'everyday 19:00', 'summary' => 'every monday 18:00' }.each do |path, schedule|
           expected << [target, base + 'recruit/' + path, schedule]

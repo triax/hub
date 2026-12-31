@@ -30,6 +30,9 @@ func RegisterNotifications(cron chi.Router, env func(string) string) {
 			log.Print("通知ジョブの初期化失敗 ", paths[0])
 		}
 		for _, path := range paths {
+			if mode == "check" {
+				path = "/check" + path
+			}
 			cron.Get(prefix+path, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.EscapedPath() != "/tasks"+prefix+path ||
 					r.Header.Get("X-Appengine-Cron") != "true" || len(r.Header.Values("X-Appengine-Cron")) != 1 || r.Header.Get("X-AppEngine-QueueName") != "" {

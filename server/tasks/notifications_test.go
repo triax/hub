@@ -12,7 +12,7 @@ import (
 func TestNotificationBoundary(t *testing.T) {
 	for _, service := range []string{"default", "dev"} {
 		t.Run(service, func(t *testing.T) {
-			env := map[string]string{"GAE_APPLICATION": "test", "GAE_SERVICE": service, "HUB_NOTIFICATION_SERVICE": service, "HUB_DM_MODE": "check", "HUB_RECRUIT_MODE": "live"}
+			env := map[string]string{"GAE_APPLICATION": "test", "GAE_SERVICE": service, "HUB_NOTIFICATION_SERVICE": service, "HUB_DM_MODE": "live", "HUB_RECRUIT_MODE": "live"}
 			router := func() http.Handler {
 				root, cron := chi.NewRouter(), chi.NewRouter()
 				cron.Use(filters.RequireGAECron)
@@ -37,16 +37,29 @@ func TestNotificationBoundary(t *testing.T) {
 				}
 			}
 			const cron = "X-Appengine-Cron"
-			for _, path := range []string{"/instagram-dm/sync", "/recruit/week", "/recruit/meal", "/recruit/eve", "/recruit/follow", "/recruit/summary"} {
+			paths := []string{"/instagram-dm/sync", "/recruit/week", "/recruit/meal", "/recruit/eve", "/recruit/follow", "/recruit/summary"}
+			for _, path := range paths {
 				// 設定が欠けていても既存ジョブは稼働し、外部への通信は発生しない。
 				check(normal+path, cron, 503)
+				// 旧配信版に新しい確認用Cronが先に届いても処理を開始しない。
+				check(normal+"/check"+path, cron, 404)
 				check(other+path, cron, 404)
 				check(normal+path, "X-AppEngine-QueueName", 403)
 			}
 			check("/tasks/existing", cron, 204)
+			env["HUB_DM_MODE"], env["HUB_RECRUIT_MODE"] = "check", "check"
+			h = router()
+			for _, path := range paths {
+				check(normal+path, cron, 404)
+				check(normal+"/check"+path, cron, 503)
+				check(other+"/check"+path, cron, 404)
+				check(normal+"/check"+path, "X-AppEngine-QueueName", 403)
+			}
+			env["HUB_RECRUIT_MODE"] = "live"
 			env["HUB_DM_MODE"] = "off"
 			h = router()
 			check(normal+"/instagram-dm/sync", cron, 404)
+			check(normal+"/check/instagram-dm/sync", cron, 404)
 			check(normal+"/recruit/week", cron, 503)
 			env["HUB_NOTIFICATION_SERVICE"] = "other"
 			h = router()

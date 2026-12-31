@@ -11,9 +11,12 @@ import (
 	"time"
 )
 
-type inbox interface {
+type inboxView interface {
 	Verify(context.Context) error
 	Recent(context.Context, int64) ([]Conversation, error)
+}
+type inbox interface {
+	inboxView
 	Messages(context.Context, Conversation, int64, int64) ([]Message, error)
 }
 type destination interface {
@@ -88,28 +91,56 @@ func (s *syncer) save(ctx context.Context) error {
 	return nil
 }
 
-func (s *syncer) open(ctx context.Context, now int64) error {
-	raw, gen, err := s.store.Load(ctx)
-	if err != nil || gen < 0 {
-		return errState
+// 確認処理は会話一覧、宛先照合、状態の読み取りだけを受け取る。
+type connectionCheck struct {
+	source      inboxView
+	verifySlack func(context.Context) error
+	load        func(context.Context) ([]byte, int64, error)
+	scope       string
+}
+
+func (c connectionCheck) Check(ctx context.Context, now int64) error {
+	if _, _, err := c.open(ctx, now); err != nil {
+		return err
 	}
-	s.generation = gen
+	return checkRecent(ctx, c.source, now)
+}
+
+func checkRecent(ctx context.Context, source inboxView, now int64) error {
+	if _, err := source.Recent(ctx, now+1); err != nil {
+		return errRead
+	}
+	return nil
+}
+
+func (c connectionCheck) open(ctx context.Context, now int64) (state, int64, error) {
+	var d state
+	if c.verifySlack(ctx) != nil {
+		return state{}, 0, errVerify
+	}
+	if c.source.Verify(ctx) != nil {
+		return state{}, 0, errIGScope
+	}
+	raw, gen, err := c.load(ctx)
+	if err != nil || gen < 0 {
+		return state{}, 0, errState
+	}
+
 	if gen == 0 && len(raw) == 0 {
 		// 秒精度のAPIで、起動した秒に既にあったDMを誤って遡及配信しない。
-		s.doc = state{Scope: s.scope, Start: now + 1, Cursor: now + 1, Seen: map[string]int64{}, Threads: map[string]*thread{}}
-		return nil
+		d = state{Scope: c.scope, Start: now + 1, Cursor: now + 1, Seen: map[string]int64{}, Threads: map[string]*thread{}}
+		return d, gen, nil
 	}
-	d := &s.doc
-	if gen == 0 || json.Unmarshal(raw, d) != nil || d.Scope != s.scope || d.Start <= 0 || d.Cursor < d.Start || d.Cursor > now+1 || d.Threads == nil || d.Seen == nil {
-		return errState
+	if gen == 0 || json.Unmarshal(raw, &d) != nil || d.Scope != c.scope || d.Start <= 0 || d.Cursor < d.Start || d.Cursor > now+1 || d.Threads == nil || d.Seen == nil {
+		return state{}, 0, errState
 	}
 	for _, t := range d.Threads {
 		if t == nil || t.Due < 0 || (t.Root == "" && t.Due != 0) ||
 			(t.Root != "" && (!slackTS.MatchString(t.Root) || !slackTS.MatchString(t.LastTS) || slackLater(t.Root, t.LastTS))) {
-			return errState
+			return state{}, 0, errState
 		}
 	}
-	return nil
+	return d, gen, nil
 }
 
 // 成功を確認できない状態で別のワーカーが投稿を重ねないよう、送信前後に
@@ -212,23 +243,16 @@ func (s *syncer) conversation(ctx context.Context, c Conversation, since int64) 
 	return nil
 }
 
-func (s *syncer) run(ctx context.Context, now int64, check bool) error {
-	if s.slack.Verify(ctx) != nil {
-		return errVerify
-	}
-	if s.source.Verify(ctx) != nil {
-		return errIGScope
-	}
-	if err := s.open(ctx, now); err != nil {
+func (s *syncer) run(ctx context.Context, now int64) error {
+	check := connectionCheck{s.source, s.slack.Verify, s.store.Load, s.scope}
+	var err error
+	s.doc, s.generation, err = check.open(ctx, now)
+	if err != nil {
 		return err
 	}
-	// 初回と確認モードは本文を取得しない。初回の正常確認が本番の起点になる。
-	if check || s.generation == 0 {
-		if _, err := s.source.Recent(ctx, now+1); err != nil {
-			return errRead
-		}
-		if check {
-			return nil
+	if s.generation == 0 {
+		if err := checkRecent(ctx, s.source, now); err != nil {
+			return err
 		}
 		return s.save(ctx)
 	}

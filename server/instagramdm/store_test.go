@@ -187,7 +187,7 @@ func TestSavePreconditions(t *testing.T) {
 
 func TestStoreRejectsInvalidRequests(t *testing.T) {
 	for _, pair := range [][2]string{{"../wrong", "example-only"}, {"example-only", "../other"}} {
-		if s, err := newCloudStore(t.Context(), pair[0], pair[1]); err == nil || s != nil {
+		if s, err := newCloudStore(t.Context(), pair[0], pair[1], false); err == nil || s != nil {
 			t.Fatal("invalid destination")
 		}
 	}

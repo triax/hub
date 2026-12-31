@@ -266,8 +266,25 @@ func TestOffScheduleWeekCheckReadsOnly(t *testing.T) {
 func TestCheckModeNeverReservesEvenWhenDue(t *testing.T) {
 	for k, hour := range map[Kind]int{Week: 9, Meal: 12, Eve: 18, Follow: 19, Summary: 18} {
 		w, f := mockWorker(t, time.Date(2027, 1, 4, hour, 0, 0, 0, JST))
-		w.checkOnly = true
-		if jobStatus(w, k) != 204 || len(f.posts) != 0 || len(f.reserved) != 0 || (k == Week && f.reads != 1) {
+		check := newCheck(w.svc, w.book, w.leads, w.slack)
+		for _, tt := range []struct {
+			prefix string
+			h      http.Handler
+			want   int
+		}{
+			{"/tasks/check/recruit/", w, 404},
+			{"/tasks/recruit/", check, 404},
+			{"/tasks/check/recruit/", check, 204},
+		} {
+			r := httptest.NewRequest("GET", tt.prefix+string(k), nil)
+			r.Header.Set("X-AppEngine-Cron", "true")
+			out := httptest.NewRecorder()
+			tt.h.ServeHTTP(out, r)
+			if out.Code != tt.want {
+				t.Fatalf("%s %s: %d", tt.prefix, k, out.Code)
+			}
+		}
+		if len(f.posts) != 0 || len(f.reserved) != 0 || f.reads != 1 {
 			t.Fatalf("確認モードで副作用 %s", k)
 		}
 	}

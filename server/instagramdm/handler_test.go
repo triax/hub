@@ -39,7 +39,7 @@ func (n *noToken) Token(context.Context) (string, error) { n.calls++; return "",
 func TestOnlyCronCanRequestSync(t *testing.T) {
 	const path = "/tasks/instagram-dm/sync"
 	store := &noToken{}
-	h := worker{cloud: store}
+	h := worker{path: path, token: store.Token}
 	for _, tt := range []struct {
 		verb, path, headers string
 		want                int
@@ -66,13 +66,16 @@ func TestOnlyCronCanRequestSync(t *testing.T) {
 func TestNoCredentialFailsClosed(t *testing.T) {
 	for _, mode := range []string{"check", "live"} {
 		st := &noToken{}
-		slack := &syncFixture{}
-		h := worker{cloud: st, cfg: config{Mode: mode}, slack: slack}
-		r := httptest.NewRequest("GET", "/tasks/instagram-dm/sync", nil)
+		path := "/tasks/instagram-dm/sync"
+		if mode == "check" {
+			path = "/tasks/check/instagram-dm/sync"
+		}
+		h := worker{path: path, mode: mode, token: st.Token}
+		r := httptest.NewRequest("GET", path, nil)
 		r.Header.Set("X-AppEngine-Cron", "true")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != 503 || len(st.writes) > 0 || len(slack.posts) > 0 || w.Body.Len() != 0 {
+		if w.Code != 503 || len(st.writes) > 0 || st.calls != 1 || w.Body.Len() != 0 {
 			t.Fatalf("認証情報なし %s", mode)
 		}
 	}

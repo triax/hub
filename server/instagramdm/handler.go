@@ -48,16 +48,11 @@ func (c config) slack(env func(string) string) Slack {
 	return Slack{Token: env("SLACK_BOT_USER_OAUTH_TOKEN"), Team: c.Team, Channel: c.Channel, ChannelName: c.ChannelName, Bot: c.Bot, Owners: [2]string(c.Leads)}
 }
 
-type vault interface {
-	stateStore
-	Token(context.Context) (string, error)
-}
+type counts struct{ sent, blocked, windows int }
 type worker struct {
-	cfg      config
-	cloud    vault
-	slack    destination
-	classify judge
-	now      func() time.Time
+	path, mode string
+	token      func(context.Context) (string, error)
+	execute    func(context.Context, string, int64) (counts, error)
 }
 
 func NewHandler(ctx context.Context, env func(string) string) (http.Handler, error) {
@@ -65,17 +60,40 @@ func NewHandler(ctx context.Context, env func(string) string) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
-	st, err := newCloudStore(ctx, c.Project, c.Bucket)
+	st, err := newCloudStore(ctx, c.Project, c.Bucket, c.Mode == "check")
 	if err != nil {
 		return nil, errConfig
 	}
 	st.dev = env("GAE_SERVICE") == "dev"
-	return &worker{cfg: c, cloud: st, slack: c.slack(env), classify: Classifier{APIKey: env("OPENAI_API_KEY"), Model: "gpt-4o-mini"}, now: time.Now}, nil
+	slack := c.slack(env)
+	scope := fingerprint(c.Project, c.Team, c.Channel, c.Bot, c.AccountID)
+	source := func(token string) Instagram {
+		return Instagram{Token: token, AccountID: c.AccountID, Username: c.Username}
+	}
+	if c.Mode == "check" {
+		verify, load := slack.Verify, st.Load
+		return &worker{
+			path: "/tasks/check/instagram-dm/sync", mode: "check", token: st.Token,
+			execute: func(ctx context.Context, token string, now int64) (counts, error) {
+				check := connectionCheck{source(token), verify, load, scope}
+				return counts{}, check.Check(ctx, now)
+			},
+		}, nil
+	}
+	ai := Classifier{APIKey: env("OPENAI_API_KEY"), Model: "gpt-4o-mini"}
+	return &worker{
+		path: "/tasks/instagram-dm/sync", mode: "live", token: st.Token,
+		execute: func(ctx context.Context, token string, now int64) (counts, error) {
+			job := syncer{source: source(token), slack: slack, ai: ai, store: st, scope: scope}
+			err := job.run(ctx, now)
+			return counts{job.sent, job.blocked, job.windows}, err
+		},
+	}, nil
 }
 
 // URLやヘッダーで通知先、起点、実行モードを変更することはできない。
 func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet || r.URL.EscapedPath() != "/tasks/instagram-dm/sync" || r.URL.RawQuery != "" || r.URL.ForceQuery ||
+	if r.Method != http.MethodGet || r.URL.EscapedPath() != w.path || r.URL.RawQuery != "" || r.URL.ForceQuery ||
 		r.Header.Get("X-Appengine-Cron") != "true" || len(r.Header.Values("X-Appengine-Cron")) != 1 || r.ContentLength != 0 {
 		rw.WriteHeader(http.StatusForbidden)
 		return
@@ -89,18 +107,13 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}()
 	ctx, cancel := context.WithTimeout(r.Context(), 95*time.Second)
 	defer cancel()
-	token, err := w.cloud.Token(ctx)
+	token, err := w.token(ctx)
 	if err != nil || token == "" {
 		log.Print("instagram-dm stage=credential")
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	c := w.cfg
-	job := syncer{
-		source: Instagram{Token: token, AccountID: c.AccountID, Username: c.Username}, slack: w.slack, ai: w.classify, store: w.cloud,
-		scope: fingerprint(c.Project, c.Team, c.Channel, c.Bot, c.AccountID),
-	}
-	err = job.run(ctx, w.now().Unix(), c.Mode == "check")
+	job, err := w.execute(ctx, token, time.Now().Unix())
 	stage := "ok"
 	if err != nil {
 		stage = map[error]string{errState: "state", errVerify: "slack-scope", errIGScope: "account", errRead: "inbox", errDecision: "classification", errStop: "slack-thread", errDelivery: "delivery", ErrUncertain: "unconfirmed", ErrWindowFull: "window"}[err]
@@ -108,7 +121,7 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			stage = "failed"
 		}
 	}
-	log.Printf("instagram-dm mode=%s stage=%s sent=%d blocked=%d windows=%d", c.Mode, stage, job.sent, job.blocked, job.windows)
+	log.Printf("instagram-dm mode=%s stage=%s sent=%d blocked=%d windows=%d", w.mode, stage, job.sent, job.blocked, job.windows)
 	if err != nil {
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		return

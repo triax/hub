@@ -89,18 +89,25 @@ module NotificationRelease
 
   def cron(env, original)
     jobs = original.fetch('cron')
-    raise ArgumentError if jobs.any? { |j| j.fetch('url').match?(%r{\A/tasks/(dev/)?(recruit|instagram-dm)/}) ||
+    raise ArgumentError if jobs.any? { |j| j.fetch('url').match?(%r{\A/tasks/(dev/)?(check/)?(recruit|instagram-dm)/}) ||
                                             %w[instagram-dm recruit-reminder].include?(j['target']) }
     { 'DM' => 'instagram-dm', 'RECRUIT' => 'reminder' }.each do |feature, name|
       fragment = YAML.safe_load(File.read("scripts/cron.#{name}.fragment.yaml"))
       %w[default dev].each do |service|
         dev = service == 'dev'
-        next if mode(env, dev ? "HUB_DEV_#{feature}_MODE" : "HUB_#{feature}_MODE") == 'off'
+        selected = mode(env, dev ? "HUB_DEV_#{feature}_MODE" : "HUB_#{feature}_MODE")
+        next if selected == 'off'
+        prefix = dev ? '/tasks/dev/' : '/tasks/'
+        label = dev ? 'DEV ' : ''
+        if selected == 'check'
+          prefix += 'check/'
+          label += '接続確認 '
+        end
         fragment.each do |job|
           url = job.fetch('url')
           raise ArgumentError unless url.start_with?('/tasks/') && !job.key?('target')
-          jobs << job.merge('url' => dev ? url.sub('/tasks/', '/tasks/dev/') : url,
-                            'target' => service, 'description' => (dev ? 'DEV ' : '') + job.fetch('description'))
+          jobs << job.merge('url' => url.sub('/tasks/', prefix),
+                            'target' => service, 'description' => label + job.fetch('description'))
         end
       end
     end

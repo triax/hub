@@ -55,13 +55,12 @@ func parseConfig(env func(string) string) (config, error) {
 }
 
 type worker struct {
-	checkOnly bool
-	book      string
-	leads     [2]string
-	key       string
-	svc       *sheets.Service
-	slack     Slack
-	now       func() time.Time
+	book  string
+	leads [2]string
+	key   string
+	svc   *sheets.Service
+	slack Slack
+	now   func() time.Time
 	// The Monday evening reminder and summary can arrive together.
 	sendMu   sync.Mutex
 	nextSend time.Time
@@ -75,20 +74,61 @@ func NewHandler(ctx context.Context, env func(string) string) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
-	svc, err := sheets.NewService(ctx, option.WithScopes(sheets.SpreadsheetsScope))
+	checkOnly := env("HUB_RECRUIT_MODE") == "check"
+	scope := sheets.SpreadsheetsScope
+	if checkOnly {
+		scope = sheets.SpreadsheetsReadonlyScope
+	}
+	svc, err := sheets.NewService(ctx, option.WithScopes(scope))
 	if err != nil {
 		return nil, errConfig
 	}
-	return &worker{
-		checkOnly: env("HUB_RECRUIT_MODE") == "check",
-		book:      c.Spreadsheet, leads: [2]string(c.Leads), key: env("OPENAI_API_KEY"),
-		svc: svc, now: time.Now, interval: 1100 * time.Millisecond,
-		slack: Slack{Team: c.Team, Channel: c.Channel, ChannelName: c.ChannelName,
-			BotUser: c.BotUser, Token: env("SLACK_BOT_USER_OAUTH_TOKEN")},
-	}, nil
+	slack := Slack{Team: c.Team, Channel: c.Channel, ChannelName: c.ChannelName, BotUser: c.BotUser, Token: env("SLACK_BOT_USER_OAUTH_TOKEN")}
+	leads := [2]string(c.Leads)
+	if checkOnly {
+		return newCheck(svc, c.Spreadsheet, leads, slack), nil
+	}
+	return &worker{book: c.Spreadsheet, leads: leads, key: env("OPENAI_API_KEY"), svc: svc, now: time.Now, interval: 1100 * time.Millisecond, slack: slack}, nil
+}
+
+// 確認処理には予約、AI判定、投稿の依存を渡さない。
+type connectionCheck struct {
+	read      func(context.Context) (Ledger, error)
+	members   func(context.Context) (map[string]bool, error)
+	book, bot string
+	leads     [2]string
+}
+
+func newCheck(svc *sheets.Service, book string, leads [2]string, slack Slack) connectionCheck {
+	return connectionCheck{
+		read:    func(ctx context.Context) (Ledger, error) { return ReadLedger(ctx, svc, book) },
+		members: slack.Members, book: book, bot: slack.BotUser, leads: leads,
+	}
+}
+
+func (c connectionCheck) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	serveJob(rw, r, "/tasks/check/recruit/", func(ctx context.Context, k Kind) (string, int, error) {
+		stage, err := c.Check(ctx)
+		return stage, 0, err
+	})
 }
 
 func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	serveJob(rw, r, "/tasks/recruit/", func(ctx context.Context, k Kind) (string, int, error) {
+		now := w.now()
+		if Due(now, k) {
+			return w.run(ctx, now, k)
+		}
+		if k == Week {
+			// 既存の時間外の週次疎通確認も維持する。
+			stage, err := newCheck(w.svc, w.book, w.leads, w.slack).Check(ctx)
+			return stage, 0, err
+		}
+		return "outside-window", 0, nil
+	})
+}
+
+func serveJob(rw http.ResponseWriter, r *http.Request, prefix string, run func(context.Context, Kind) (string, int, error)) {
 	// App Engine strips externally supplied cron headers. The service's
 	// app.yaml also restricts the task routes to login: admin.
 	if r.Method != http.MethodGet || r.Header.Get("X-Appengine-Cron") != "true" ||
@@ -96,29 +136,15 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusForbidden)
 		return
 	}
-	path, ok := strings.CutPrefix(r.URL.EscapedPath(), "/tasks/recruit/")
+	path, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
 	k := Kind(path)
 	if !ok || !slices.Contains([]Kind{Week, Meal, Eve, Follow, Summary}, k) {
 		rw.WriteHeader(http.StatusNotFound)
 		return
 	}
-	now := w.now()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	var stage string
-	var sent int
-	var err error
-	switch {
-	case !w.checkOnly && Due(now, k):
-		stage, sent, err = w.run(ctx, now, k)
-	case k == Week:
-		// A manual run outside the weekly window verifies the deployed
-		// credentials without a reservation, AI request or Slack post.
-		stage, err = w.checkConnections(ctx)
-	default:
-		rw.WriteHeader(http.StatusNoContent)
-		return
-	}
+	stage, sent, err := run(ctx, k)
 	// Do not log response bodies, credentials, spreadsheet contents or IDs.
 	log.Printf("recruit-reminder job=%s stage=%s sent=%d failed=%t", k, stage, sent, err != nil)
 	if err != nil {
@@ -128,27 +154,27 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.WriteHeader(http.StatusNoContent)
 }
 
-func (w *worker) checkConnections(ctx context.Context) (string, error) {
-	ledger, err := ReadLedger(ctx, w.svc, w.book)
+func (c connectionCheck) Check(ctx context.Context) (string, error) {
+	ledger, err := c.read(ctx)
 	if err != nil {
 		return "check-ledger", err
 	}
-	if _, err := w.targets(ctx, ledger); err != nil {
+	if _, err := c.targets(ctx, ledger); err != nil {
 		return "check-destination", err
 	}
 	return "check-ok", nil
 }
 
-func (w *worker) targets(ctx context.Context, ledger Ledger) (Targets, error) {
-	inChannel, err := w.slack.Members(ctx)
+func (c connectionCheck) targets(ctx context.Context, ledger Ledger) (Targets, error) {
+	inChannel, err := c.members(ctx)
 	if err != nil {
 		return Targets{}, err
 	}
-	t := Targets{Leads: w.leads, Members: make(map[string]string),
-		URL: fmt.Sprintf("https://docs.google.com/spreadsheets/d/%s/edit#gid=%d", w.book, ledger.GID)}
+	t := Targets{Leads: c.leads, Members: make(map[string]string),
+		URL: fmt.Sprintf("https://docs.google.com/spreadsheets/d/%s/edit#gid=%d", c.book, ledger.GID)}
 	verified := make(map[string]bool)
 	for label, id := range ledger.Members {
-		if inChannel[id] && id != w.slack.BotUser {
+		if inChannel[id] && id != c.bot {
 			t.Members[label] = id
 			verified[id] = true
 		}
@@ -169,7 +195,7 @@ func (w *worker) run(ctx context.Context, now time.Time, k Kind) (string, int, e
 	plan := Select(now, k, ledger.People)
 	var targets Targets
 	if !plan.Empty() {
-		targets, err = w.targets(ctx, ledger)
+		targets, err = newCheck(w.svc, w.book, w.leads, w.slack).targets(ctx, ledger)
 		if err != nil {
 			return "destination", 0, err
 		}

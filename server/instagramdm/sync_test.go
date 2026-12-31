@@ -113,9 +113,13 @@ func (f *syncFixture) worker() *syncer {
 	return &syncer{source: f, slack: f, ai: f, store: f.db, scope: fingerprint("sensitive-team", "sensitive-channel")}
 }
 
+func (f *syncFixture) probe() connectionCheck {
+	return connectionCheck{f, f.Verify, f.db.Load, f.worker().scope}
+}
+
 func (f *syncFixture) tick(t *testing.T, offset int64, want error) {
 	t.Helper()
-	if err := f.worker().run(t.Context(), syncEpoch+offset, false); !errors.Is(err, want) {
+	if err := f.worker().run(t.Context(), syncEpoch+offset); !errors.Is(err, want) {
 		t.Fatalf("offset %d: got %v, want %v", offset, err, want)
 	}
 }
@@ -131,7 +135,7 @@ func TestSyncCheckAndFirstStart(t *testing.T) {
 	f := &syncFixture{db: &syncMemory{}}
 	f.add(-10, "古いDM", false)
 	f.add(0, "起動と同じ秒", false)
-	if err := f.worker().run(t.Context(), syncEpoch-30, true); err != nil || f.db.generation != 0 || f.start != 0 || f.since != syncEpoch-29 {
+	if err := f.probe().Check(t.Context(), syncEpoch-30); err != nil || f.db.generation != 0 || f.start != 0 || f.since != syncEpoch-29 {
 		t.Fatal("check mode changed state or read bodies")
 	}
 	f.tick(t, 0, nil)
@@ -139,7 +143,7 @@ func TestSyncCheckAndFirstStart(t *testing.T) {
 		t.Fatal("first run should only mark the start")
 	}
 	f.add(1, "新着", false)
-	if err := f.worker().run(t.Context(), syncEpoch+10, true); err != nil || f.db.generation != 1 || f.start != 0 || len(f.posts) != 0 {
+	if err := f.probe().Check(t.Context(), syncEpoch+10); err != nil || f.db.generation != 1 || f.start != 0 || len(f.posts) != 0 {
 		t.Fatal("check mode delivered a DM")
 	}
 	f.tick(t, 10, nil)
@@ -312,7 +316,7 @@ func TestSyncConcurrentCAS(t *testing.T) {
 	f.db.barrier.Add(2)
 	results := make(chan error, 2)
 	for _, worker := range []*syncer{f.worker(), g.worker()} {
-		go func() { results <- worker.run(t.Context(), syncEpoch+2, false) }()
+		go func() { results <- worker.run(t.Context(), syncEpoch+2) }()
 	}
 	e1, e2 := <-results, <-results
 	if !((e1 == nil && e2 == errState) || (e2 == nil && e1 == errState)) || len(f.posts)+len(g.posts) != 1 {
@@ -364,7 +368,7 @@ func TestSyncFullWindowAndScope(t *testing.T) {
 	}
 	bad := f.worker()
 	bad.scope = fingerprint("wrong account")
-	if err := bad.run(t.Context(), 120+syncEpoch, false); err != errState {
+	if err := bad.run(t.Context(), 120+syncEpoch); err != errState {
 		t.Fatal("accepted another account's state")
 	}
 	f.db.raw = []byte("{")
