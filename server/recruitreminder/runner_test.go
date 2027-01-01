@@ -17,7 +17,7 @@ func TestWorkerConfiguration(t *testing.T) {
 	const raw = `{"project":"example-only","spreadsheet":"example_spreadsheet_01","team":"T00000001","channel":"C00000001","channel_name":"test-room","bot_user":"U00000001","leads":["U00000002","W00000003"]}`
 	env := map[string]string{
 		"RECRUIT_REMINDER_CONFIG_JSON": raw, "SLACK_BOT_USER_OAUTH_TOKEN": "dummy",
-		"GOOGLE_CLOUD_PROJECT": "example-only", "GAE_SERVICE": "recruit-reminder",
+		"GOOGLE_CLOUD_PROJECT": "example-only", "GAE_SERVICE": "default", "HUB_RECRUIT_MODE": "check",
 	}
 	get := func(k string) string { return env[k] }
 	if c, err := parseConfig(get); err != nil || c.BotUser != "U00000001" || len(c.Leads) != 2 {
@@ -34,7 +34,7 @@ func TestWorkerConfiguration(t *testing.T) {
 		}
 	}
 	env["RECRUIT_REMINDER_CONFIG_JSON"] = raw
-	for key, value := range map[string]string{"GAE_SERVICE": "default", "SLACK_BOT_USER_OAUTH_TOKEN": "", "GOOGLE_CLOUD_PROJECT": "test-other"} {
+	for key, value := range map[string]string{"GAE_SERVICE": "other", "SLACK_BOT_USER_OAUTH_TOKEN": "", "GOOGLE_CLOUD_PROJECT": "test-other"} {
 		saved := env[key]
 		env[key] = value
 		if _, err := parseConfig(get); err == nil {
@@ -44,8 +44,15 @@ func TestWorkerConfiguration(t *testing.T) {
 	}
 }
 
+func jobPath(k Kind) string {
+	if k == Summary {
+		return "summary"
+	}
+	return "remind/" + string(k)
+}
+
 func jobStatus(w *worker, k Kind) int {
-	req := httptest.NewRequest("GET", "/tasks/recruit/"+string(k), nil)
+	req := httptest.NewRequest("GET", "/tasks/recruit/"+jobPath(k), nil)
 	req.Header.Set("X-Appengine-Cron", "true")
 	out := httptest.NewRecorder()
 	w.ServeHTTP(out, req)
@@ -58,14 +65,16 @@ func TestWorkerRejectsUntrustedRequests(t *testing.T) {
 		method, path, header string
 		status               int
 	}{
-		{"GET", "/tasks/recruit/eve", "", 403},
-		{"GET", "/tasks/recruit/eve", "false", 403},
-		{"POST", "/tasks/recruit/eve", "true", 403},
-		{"GET", "/tasks/recruit/eve?channel=other", "true", 403},
+		{"GET", "/tasks/recruit/remind/eve", "", 403},
+		{"GET", "/tasks/recruit/remind/eve", "false", 403},
+		{"POST", "/tasks/recruit/remind/eve", "true", 403},
+		{"GET", "/tasks/recruit/remind/eve?channel=other", "true", 403},
+		{"GET", "/tasks/recruit/eve", "true", 404},
+		{"GET", "/tasks/recruit/remind/summary", "true", 404},
 		{"GET", "/tasks/recruit/other", "true", 404},
-		{"GET", "/tasks/recruit/%65ve", "true", 404},
+		{"GET", "/tasks/recruit/remind/%65ve", "true", 404},
 		{"GET", "/other/eve", "true", 404},
-		{"GET", "/tasks/recruit/meal", "true", 204},
+		{"GET", "/tasks/recruit/remind/meal", "true", 204},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
 		r.Header.Set("X-Appengine-Cron", tc.header)
@@ -260,5 +269,50 @@ func TestOffScheduleWeekCheckReadsOnly(t *testing.T) {
 	}
 	if len(f.reserved) != 0 || len(f.posts) != 0 {
 		t.Fatal("check wrote to production")
+	}
+}
+
+func TestCheckModeNeverReservesEvenWhenDue(t *testing.T) {
+	for k, hour := range map[Kind]int{Week: 9, Meal: 12, Eve: 18, Follow: 19, Summary: 18} {
+		w, f := mockWorker(t, time.Date(2027, 1, 4, hour, 0, 0, 0, JST))
+		check := newCheck(w.svc, w.book, w.leads, w.slack)
+		for _, tt := range []struct {
+			prefix string
+			h      http.Handler
+			want   int
+		}{
+			{"/tasks/check/recruit/", w, 404},
+			{"/tasks/recruit/", check, 404},
+			{"/tasks/check/recruit/", check, 204},
+		} {
+			r := httptest.NewRequest("GET", tt.prefix+jobPath(k), nil)
+			r.Header.Set("X-AppEngine-Cron", "true")
+			out := httptest.NewRecorder()
+			tt.h.ServeHTTP(out, r)
+			if out.Code != tt.want {
+				t.Fatalf("%s %s: %d", tt.prefix, k, out.Code)
+			}
+		}
+		if len(f.posts) != 0 || len(f.reserved) != 0 || f.reads != 1 {
+			t.Fatalf("確認モードで副作用 %s", k)
+		}
+	}
+}
+
+// 別の実行主体と新しいワーカーでも、同じ台帳の予約を使う。
+func TestMigrationKeepsReservations(t *testing.T) {
+	for k, hour := range map[Kind]int{Week: 9, Meal: 12, Eve: 18, Follow: 19, Summary: 18} {
+		t.Run(string(k), func(t *testing.T) {
+			now := time.Date(2027, 1, 4, hour, 0, 0, 0, JST)
+			before, old := mockWorker(t, now)
+			if jobStatus(before, k) != 204 || len(old.reserved) != 1 {
+				t.Fatal("移行前の予約に失敗")
+			}
+			after, fresh := mockWorker(t, now)
+			fresh.reserved = old.reserved
+			if jobStatus(after, k) != 204 || len(fresh.reserved) != 1 || len(fresh.posts) != 0 {
+				t.Fatal("移行後に予約が重複")
+			}
+		})
 	}
 }

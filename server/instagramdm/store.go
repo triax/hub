@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
+
 	"hash/crc32"
 	"io"
 	"log/slog"
@@ -26,27 +26,31 @@ const (
 )
 
 var (
-	errCloudStore    = errors.New("instagram notification state unavailable")
-	errDMToken       = errors.New("instagram credential unavailable")
-	errUnprovisioned = fmt.Errorf("%w: not provisioned", errDMToken)
-	dmCredential     = regexp.MustCompile(`^[a-zA-Z0-9._~+/=-]+$`)
+	errCloudStore = errors.New("instagram notification state unavailable")
+	errDMToken    = errors.New("instagram credential unavailable")
+	dmCredential  = regexp.MustCompile(`^[a-zA-Z0-9._~+/=-]+$`)
 )
 
 type cloudStore struct {
+	dev     bool
 	storage *storage.Service
 	secrets *secretmanager.Service
 	bucket  string
 	project string
 }
 
-func newCloudStore(ctx context.Context, project, bucket string) (*cloudStore, error) {
+func newCloudStore(ctx context.Context, project, bucket string, checkOnly bool) (*cloudStore, error) {
 	if !regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`).MatchString(project) ||
 		!regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`).MatchString(bucket) {
 		return nil, errCloudStore
 	}
-	// ADC は専用サービスアカウント。SDK のデバッグ出力にも応答本文を残さない。
+	// ADC は環境別サービスアカウント。SDK のデバッグ出力にも応答本文を残さない。
 	quiet := option.WithLogger(slog.New(slog.DiscardHandler))
-	gcs, err := storage.NewService(ctx, quiet, option.WithScopes(storage.DevstorageReadWriteScope))
+	scope := storage.DevstorageReadWriteScope
+	if checkOnly {
+		scope = storage.DevstorageReadOnlyScope
+	}
+	gcs, err := storage.NewService(ctx, quiet, option.WithScopes(scope))
 	if err != nil {
 		return nil, errCloudStore
 	}
@@ -65,12 +69,12 @@ func newCloudStore(ctx context.Context, project, bucket string) (*cloudStore, er
 func (s *cloudStore) Token(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	version := "projects/" + s.project + "/secrets/instagram-dm-token/versions/latest"
-	res, err := s.secrets.Projects.Secrets.Versions.Access(version).Context(ctx).Do()
-	var apiErr *googleapi.Error
-	if errors.As(err, &apiErr) && (apiErr.Code == http.StatusForbidden || apiErr.Code == http.StatusNotFound) {
-		return "", errUnprovisioned
+	secret := "instagram-dm-token"
+	if s.dev {
+		secret = "instagram-dm-token-dev"
 	}
+	version := "projects/" + s.project + "/secrets/" + secret + "/versions/latest"
+	res, err := s.secrets.Projects.Secrets.Versions.Access(version).Context(ctx).Do()
 	if err != nil || res == nil || res.Payload == nil {
 		return "", errDMToken
 	}

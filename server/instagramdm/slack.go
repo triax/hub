@@ -1,17 +1,17 @@
 package instagramdm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/triax/hub/server/slackapi"
 )
 
 // Slack の認証情報と宛先はデプロイ設定のみから与える。
@@ -24,8 +24,8 @@ type Slack struct {
 
 var (
 	// ErrUncertain は Slack が既に投稿を受け付けた可能性を表す。自動再送しない。
-	ErrUncertain   = errors.New("instagram: Slack delivery uncertain")
-	errSlack       = errors.New("instagram: Slack operation failed")
+	ErrUncertain   = slackapi.ErrUncertain
+	errSlack       = slackapi.ErrRequest
 	errSlackTarget = errors.New("instagram: invalid Slack destination")
 	slackUserID    = regexp.MustCompile(`^[UW][A-Z0-9]{8,31}$`)
 	slackChannelID = regexp.MustCompile(`^[CG][A-Z0-9]{8,31}$`)
@@ -46,72 +46,7 @@ func (s Slack) request(ctx context.Context, endpoint string, q url.Values, body 
 	if !s.valid() {
 		return errSlackTarget
 	}
-	method := http.MethodGet
-	failure := errSlack
-	var data []byte
-	switch endpoint {
-	case "auth.test":
-		method = http.MethodPost
-	case "conversations.info", "conversations.replies":
-		q.Set("channel", s.Channel)
-	case "chat.postMessage":
-		method, failure = http.MethodPost, ErrUncertain
-		var err error
-		if data, err = json.Marshal(body); err != nil {
-			return errSlack
-		}
-	default:
-		return errSlack
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://slack.com/api/"+endpoint, bytes.NewReader(data))
-	if err != nil || ctx.Err() != nil {
-		return errSlack
-	}
-	req.URL.RawQuery = q.Encode()
-	req.Header.Set("Authorization", "Bearer "+s.Token)
-	if len(data) > 0 {
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	}
-	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if s.HTTP != nil {
-		client.Transport = s.HTTP.Transport
-		if s.HTTP.Timeout > 0 && s.HTTP.Timeout < client.Timeout {
-			client.Timeout = s.HTTP.Timeout
-		}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return failure
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return errSlack
-	}
-	if resp.StatusCode != http.StatusOK {
-		return failure
-	}
-	const max = 2 << 20
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
-	var status struct {
-		OK   *bool  `json:"ok"`
-		Code string `json:"error"`
-	}
-	if err != nil || len(b) > max || json.Unmarshal(b, &status) != nil || status.OK == nil {
-		return failure
-	}
-	if !*status.OK {
-		// Slack の internal_error や fatal_error には一部成功が含まれうる。
-		switch status.Code {
-		case "invalid_auth", "account_inactive", "token_revoked", "token_expired", "missing_scope", "channel_not_found", "not_in_channel", "thread_not_found", "is_archived", "restricted_action", "not_allowed_token_type", "ratelimited", "invalid_blocks", "invalid_arguments", "msg_too_long", "no_permission", "cannot_reply_to_message":
-			return errSlack
-		default:
-			return failure
-		}
-	}
-	if status.Code != "" || json.Unmarshal(b, out) != nil {
-		return failure
-	}
-	return nil
+	return (slackapi.Client{Token: s.Token, Channel: s.Channel, HTTP: s.HTTP, Timeout: 10 * time.Second}).Request(ctx, endpoint, q, body, out)
 }
 
 // Verify は各バッチで最初の Slack 読み書きより前に実行する。

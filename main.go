@@ -178,6 +178,7 @@ func main() {
 	if os.Getenv("GAE_APPLICATION") != "" {
 		cron.Use(filters.RequireGAECron)
 	}
+	tasks.RegisterNotifications(cron, os.Getenv)
 	cron.Get("/fetch-slack-members", tasks.CronFetchSlackMembers)
 	cron.Get("/fetch-calendar-events", tasks.CronFetchGoogleEvents)
 	cron.Get("/check-rsvp", tasks.CronCheckRSVP)

@@ -1,16 +1,18 @@
 package instagramdm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/responses"
+	"github.com/triax/hub/server/ai"
 )
 
 // Verdict は通知と催促の要否だけを表す。返信文や送信先をモデルに決めさせない。
@@ -78,69 +80,30 @@ func (c Classifier) Decide(ctx context.Context, text string, history []ContextLi
 	if err != nil {
 		return Reply, errClassify
 	}
-	payload, err := json.Marshal(map[string]any{
-		"model": c.Model, "store": false, "max_completion_tokens": 256,
-		"messages": []map[string]string{
-			{"role": "system", "content": classificationPrompt},
-			{"role": "user", "content": string(data)},
-		},
-		"response_format": map[string]any{
-			"type": "json_schema", "json_schema": map[string]any{
-				"name": "dm_action", "strict": true,
-				"schema": map[string]any{
-					"type": "object", "additionalProperties": false, "required": []string{"action"},
-					"properties": map[string]any{"action": map[string]any{"type": "string", "enum": []Verdict{Ignore, Done, Reply}}},
-				},
-			},
-		},
-	})
-	if err != nil {
-		return Reply, errClassify
-	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.openai.com/v1/chat/completions", bytes.NewReader(payload))
-	if err != nil {
+	client := ai.NotificationClient(c.APIKey, c.HTTP)
+	format := responses.ResponseFormatTextJSONSchemaConfigParam{
+		Name: "dm_action", Strict: openai.Bool(true),
+		Schema: map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"action"},
+			"properties": map[string]any{"action": map[string]any{"type": "string", "enum": []Verdict{Ignore, Done, Reply}}},
+		},
+	}
+	result, err := client.Responses.New(ctx, responses.ResponseNewParams{
+		Model: c.Model, Store: openai.Bool(false), MaxOutputTokens: openai.Int(256),
+		Instructions: openai.String(classificationPrompt),
+		Input:        responses.ResponseNewParamsInputUnion{OfString: openai.String(string(data))},
+		Text:         responses.ResponseTextConfigParam{Format: responses.ResponseFormatTextConfigUnionParam{OfJSONSchema: &format}},
+	})
+	if err != nil || result == nil || result.Status != "completed" || result.Error.Code != "" || len(result.Output) != 1 {
 		return Reply, errClassify
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if c.HTTP != nil {
-		client.Transport, client.Timeout = c.HTTP.Transport, c.HTTP.Timeout
-	}
-	resp, err := client.Do(req)
-	if err != nil {
+	msg := result.Output[0]
+	if msg.Type != "message" || msg.Status != "completed" || msg.Role != "assistant" || len(msg.Content) != 1 || msg.Content[0].Type != "output_text" || msg.Content[0].Refusal != "" {
 		return Reply, errClassify
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return Reply, errClassify
-	}
-	const maxResponse = 64 << 10
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(body) > maxResponse {
-		return Reply, errClassify
-	}
-	var result struct {
-		Choices []struct {
-			Finish  string `json:"finish_reason"`
-			Message struct {
-				Role, Content, Refusal string
-				ToolCalls              []json.RawMessage `json:"tool_calls"`
-				FunctionCall           *json.RawMessage  `json:"function_call"`
-			}
-		}
-	}
-	if json.Unmarshal(body, &result) != nil || len(result.Choices) != 1 {
-		return Reply, errClassify
-	}
-	choice := result.Choices[0]
-	msg := choice.Message
-	if choice.Finish != "stop" || msg.Role != "assistant" || msg.Refusal != "" || len(msg.ToolCalls) != 0 || msg.FunctionCall != nil {
-		return Reply, errClassify
-	}
-	match := actionJSON.FindStringSubmatch(msg.Content)
+	match := actionJSON.FindStringSubmatch(msg.Content[0].Text)
 	if match == nil {
 		return Reply, errClassify
 	}

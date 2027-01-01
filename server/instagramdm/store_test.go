@@ -187,7 +187,7 @@ func TestSavePreconditions(t *testing.T) {
 
 func TestStoreRejectsInvalidRequests(t *testing.T) {
 	for _, pair := range [][2]string{{"../wrong", "example-only"}, {"example-only", "../other"}} {
-		if s, err := newCloudStore(t.Context(), pair[0], pair[1]); err == nil || s != nil {
+		if s, err := newCloudStore(t.Context(), pair[0], pair[1], false); err == nil || s != nil {
 			t.Fatal("invalid destination")
 		}
 	}
@@ -202,5 +202,20 @@ func TestStoreRejectsInvalidRequests(t *testing.T) {
 	}
 	if gen, err := s.Save(t.Context(), []byte("{}"), -1); err == nil || gen != 0 {
 		t.Fatal("invalid generation")
+	}
+}
+
+func TestDevTokenIsolation(t *testing.T) {
+	called := false
+	s := makeMockStore(t, func(r *http.Request) (*http.Response, error) {
+		called = true
+		if r.URL.Path != "/v1/projects/example-only/secrets/instagram-dm-token-dev/versions/latest:access" {
+			t.Fatal("DEVの取得先が不正")
+		}
+		return nil, errors.New("検証用")
+	})
+	s.dev = true
+	if _, err := s.Token(t.Context()); !called || err == nil {
+		t.Fatal("本番への代替取得は禁止")
 	}
 }
