@@ -44,8 +44,15 @@ func TestWorkerConfiguration(t *testing.T) {
 	}
 }
 
+func jobPath(k Kind) string {
+	if k == Summary {
+		return "summary"
+	}
+	return "remind/" + string(k)
+}
+
 func jobStatus(w *worker, k Kind) int {
-	req := httptest.NewRequest("GET", "/tasks/recruit/"+string(k), nil)
+	req := httptest.NewRequest("GET", "/tasks/recruit/"+jobPath(k), nil)
 	req.Header.Set("X-Appengine-Cron", "true")
 	out := httptest.NewRecorder()
 	w.ServeHTTP(out, req)
@@ -58,14 +65,16 @@ func TestWorkerRejectsUntrustedRequests(t *testing.T) {
 		method, path, header string
 		status               int
 	}{
-		{"GET", "/tasks/recruit/eve", "", 403},
-		{"GET", "/tasks/recruit/eve", "false", 403},
-		{"POST", "/tasks/recruit/eve", "true", 403},
-		{"GET", "/tasks/recruit/eve?channel=other", "true", 403},
+		{"GET", "/tasks/recruit/remind/eve", "", 403},
+		{"GET", "/tasks/recruit/remind/eve", "false", 403},
+		{"POST", "/tasks/recruit/remind/eve", "true", 403},
+		{"GET", "/tasks/recruit/remind/eve?channel=other", "true", 403},
+		{"GET", "/tasks/recruit/eve", "true", 404},
+		{"GET", "/tasks/recruit/remind/summary", "true", 404},
 		{"GET", "/tasks/recruit/other", "true", 404},
-		{"GET", "/tasks/recruit/%65ve", "true", 404},
+		{"GET", "/tasks/recruit/remind/%65ve", "true", 404},
 		{"GET", "/other/eve", "true", 404},
-		{"GET", "/tasks/recruit/meal", "true", 204},
+		{"GET", "/tasks/recruit/remind/meal", "true", 204},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
 		r.Header.Set("X-Appengine-Cron", tc.header)
@@ -276,7 +285,7 @@ func TestCheckModeNeverReservesEvenWhenDue(t *testing.T) {
 			{"/tasks/recruit/", check, 404},
 			{"/tasks/check/recruit/", check, 204},
 		} {
-			r := httptest.NewRequest("GET", tt.prefix+string(k), nil)
+			r := httptest.NewRequest("GET", tt.prefix+jobPath(k), nil)
 			r.Header.Set("X-AppEngine-Cron", "true")
 			out := httptest.NewRecorder()
 			tt.h.ServeHTTP(out, r)

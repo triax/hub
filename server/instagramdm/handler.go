@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// CronPath は確認・配信に共通のDM同期経路。
+const CronPath = "/recruit/instagram-dm/sync"
+
 type config struct {
 	Project     string   `json:"project"`
 	Bucket      string   `json:"bucket"`
@@ -73,7 +76,7 @@ func NewHandler(ctx context.Context, env func(string) string) (http.Handler, err
 	if c.Mode == "check" {
 		verify, load := slack.Verify, st.Load
 		return &worker{
-			path: "/tasks/check/instagram-dm/sync", mode: "check", token: st.Token,
+			path: "/tasks/check" + CronPath, mode: "check", token: st.Token,
 			execute: func(ctx context.Context, token string, now int64) (counts, error) {
 				check := connectionCheck{source(token), verify, load, scope}
 				return counts{}, check.Check(ctx, now)
@@ -82,7 +85,7 @@ func NewHandler(ctx context.Context, env func(string) string) (http.Handler, err
 	}
 	ai := Classifier{APIKey: env("OPENAI_API_KEY"), Model: "gpt-4o-mini"}
 	return &worker{
-		path: "/tasks/instagram-dm/sync", mode: "live", token: st.Token,
+		path: "/tasks" + CronPath, mode: "live", token: st.Token,
 		execute: func(ctx context.Context, token string, now int64) (counts, error) {
 			job := syncer{source: source(token), slack: slack, ai: ai, store: st, scope: scope}
 			err := job.run(ctx, now)

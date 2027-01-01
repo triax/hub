@@ -1,20 +1,20 @@
 - description: リクルート 今週の練習参加予定
-  url: /tasks/recruit/week
+  url: /tasks/recruit/remind/week
   schedule: every monday 09:00
   timezone: Asia/Tokyo
 
 - description: リクルート 食事翌日の状況確認
-  url: /tasks/recruit/meal
+  url: /tasks/recruit/remind/meal
   schedule: everyday 12:00
   timezone: Asia/Tokyo
 
 - description: リクルート 練習参加前日の案内確認
-  url: /tasks/recruit/eve
+  url: /tasks/recruit/remind/eve
   schedule: everyday 18:00
   timezone: Asia/Tokyo
 
 - description: リクルート 練習当日の参加確認
-  url: /tasks/recruit/follow
+  url: /tasks/recruit/remind/follow
   schedule: everyday 19:00
   timezone: Asia/Tokyo
 

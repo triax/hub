@@ -58,7 +58,8 @@ Cron一覧はアプリ全体で共有する。**本番ワークフローのみ**
 | 配信 | `/tasks/` | `/tasks/dev/` |
 
 対象はDMの
-`instagram-dm/sync` と台帳の `recruit/{week,meal,eve,follow,summary}`。
+`recruit/instagram-dm/sync` と台帳の `recruit/remind/{week,meal,eve,follow}`、
+定例前サマリーの `recruit/summary`。配信予約の識別子は変更しない。
 確認用Cronは説明に「接続確認」が付く。アプリとCronでモードが異なると新経路は404になる。
 この場合、配信用URLで再試行せず、両方の配備状況を照合する。
 旧Cronと旧アプリがともに配信版の間は配信が続く。切替前に旧ジョブを停止する。

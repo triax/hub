@@ -37,7 +37,7 @@ func TestNotificationBoundary(t *testing.T) {
 				}
 			}
 			const cron = "X-Appengine-Cron"
-			paths := []string{"/instagram-dm/sync", "/recruit/week", "/recruit/meal", "/recruit/eve", "/recruit/follow", "/recruit/summary"}
+			paths := []string{"/recruit/instagram-dm/sync", "/recruit/remind/week", "/recruit/remind/meal", "/recruit/remind/eve", "/recruit/remind/follow", "/recruit/summary"}
 			for _, path := range paths {
 				// 設定が欠けていても既存ジョブは稼働し、外部への通信は発生しない。
 				check(normal+path, cron, 503)
@@ -45,6 +45,9 @@ func TestNotificationBoundary(t *testing.T) {
 				check(normal+"/check"+path, cron, 404)
 				check(other+path, cron, 404)
 				check(normal+path, "X-AppEngine-QueueName", 403)
+			}
+			for _, old := range []string{"/instagram-dm/sync", "/recruit/week", "/recruit/meal", "/recruit/eve", "/recruit/follow", "/recruit/remind/summary"} {
+				check(normal+old, cron, 404)
 			}
 			check("/tasks/existing", cron, 204)
 			env["HUB_DM_MODE"], env["HUB_RECRUIT_MODE"] = "check", "check"
@@ -58,12 +61,12 @@ func TestNotificationBoundary(t *testing.T) {
 			env["HUB_RECRUIT_MODE"] = "live"
 			env["HUB_DM_MODE"] = "off"
 			h = router()
-			check(normal+"/instagram-dm/sync", cron, 404)
-			check(normal+"/check/instagram-dm/sync", cron, 404)
-			check(normal+"/recruit/week", cron, 503)
+			check(normal+"/recruit/instagram-dm/sync", cron, 404)
+			check(normal+"/check/recruit/instagram-dm/sync", cron, 404)
+			check(normal+"/recruit/remind/week", cron, 503)
 			env["HUB_NOTIFICATION_SERVICE"] = "other"
 			h = router()
-			check(normal+"/recruit/week", cron, 404)
+			check(normal+"/recruit/remind/week", cron, 404)
 		})
 	}
 }

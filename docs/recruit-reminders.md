@@ -65,7 +65,7 @@
 ## 投稿せずに接続を確認する
 
 確認版の配備後、Google CloudのCron画面で「接続確認 リクルート 今週の練習参加予定」を実行します。
-本番は `/tasks/check/recruit/week`、DEVは `/tasks/dev/check/recruit/week` です。
+本番は `/tasks/check/recruit/remind/week`、DEVは `/tasks/dev/check/recruit/remind/week` です。
 確認用の5ジョブはいずれも時刻にかかわらず読み取りだけを行います。配信用のジョブは確認に使わないでください。
 台帳と担当者マスタ、Bot、配信先、運営2名の参加状況を読み取ります。台帳が空でも動き、配信予約、AI呼び出し、Slack投稿は行いません。ログの `stage=check-ok sent=0 failed=false` が成功です。`check-ledger` と `check-destination` はそれぞれ台帳とSlack宛先の確認失敗を示します。書き込みや投稿の成否は、通常の配信ログで確認してください。
 

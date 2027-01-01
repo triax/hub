@@ -52,12 +52,12 @@ class NotificationReleaseTest < Minitest::Test
       expected = []
       [['default', '/tasks/', dm, book], ['dev', '/tasks/dev/', dev_dm, dev_book]].each do |target, base, ig, ledger|
         dm_base = ig == 'check' ? base + 'check/' : base
-        expected << [target, dm_base + 'instagram-dm/sync', 'every 2 minutes'] unless ig == 'off'
+        expected << [target, dm_base + 'recruit/instagram-dm/sync', 'every 2 minutes'] unless ig == 'off'
         next if ledger == 'off'
         base += 'check/' if ledger == 'check'
         { 'week' => 'every monday 09:00', 'meal' => 'everyday 12:00', 'eve' => 'everyday 18:00',
           'follow' => 'everyday 19:00', 'summary' => 'every monday 18:00' }.each do |path, schedule|
-          expected << [target, base + 'recruit/' + path, schedule]
+          expected << [target, base + (path == 'summary' ? 'recruit/' : 'recruit/remind/') + path, schedule]
         end
       end
       assert_equal expected.sort, jobs.map { |job| job.values_at('target', 'url', 'schedule') }.sort
@@ -105,7 +105,7 @@ class NotificationReleaseTest < Minitest::Test
       assert_raises(ArgumentError) { release('prod', @env.merge('INSTAGRAM_DM_CONFIG_JSON' => bad.to_json)) }
     end
     assert_raises(ArgumentError) { release('prod', @env.merge('RECRUIT_REMINDER_CONFIG_JSON' => BOOK.to_json.sub('{', '{"team":"T00000000",'))) }
-    assert_raises(ArgumentError) { NotificationRelease.cron(@env, 'cron' => [{ 'url' => '/tasks/recruit/week' }]) }
+    assert_raises(ArgumentError) { NotificationRelease.cron(@env, 'cron' => [{ 'url' => '/tasks/recruit/remind/week' }]) }
     [{}, TOKENS.merge('OPENAI_API_KEY' => ''), TOKENS.merge('HUB_DM_MODE' => 'live'),
      TOKENS.merge('SLACK_BOT_USER_OAUTH_TOKEN' => "bad\n")].each do |bad|
       assert_raises(ArgumentError) { NotificationRelease.configure(@env, PROJECT, false, bad) }

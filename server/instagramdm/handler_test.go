@@ -37,7 +37,7 @@ type noToken struct {
 
 func (n *noToken) Token(context.Context) (string, error) { n.calls++; return "", errDMToken }
 func TestOnlyCronCanRequestSync(t *testing.T) {
-	const path = "/tasks/instagram-dm/sync"
+	const path = "/tasks/recruit/instagram-dm/sync"
 	store := &noToken{}
 	h := worker{path: path, token: store.Token}
 	for _, tt := range []struct {
@@ -46,7 +46,7 @@ func TestOnlyCronCanRequestSync(t *testing.T) {
 	}{
 		{"GET", path, "", 403}, {"GET", path, "false", 403}, {"GET", path, "true,true", 403},
 		{"POST", path, "true", 403}, {"GET", path + "?since=0", "true", 403}, {"GET", path + "?", "true", 403},
-		{"GET", "/tasks/instagram-dm/%73ync", "true", 403}, {"GET", path, "true", 503},
+		{"GET", "/tasks/recruit/instagram-dm/%73ync", "true", 403}, {"GET", path, "true", 503},
 	} {
 		r := httptest.NewRequest(tt.verb, tt.path, nil)
 		for _, v := range strings.Split(tt.headers, ",") {
@@ -66,9 +66,9 @@ func TestOnlyCronCanRequestSync(t *testing.T) {
 func TestNoCredentialFailsClosed(t *testing.T) {
 	for _, mode := range []string{"check", "live"} {
 		st := &noToken{}
-		path := "/tasks/instagram-dm/sync"
+		path := "/tasks/recruit/instagram-dm/sync"
 		if mode == "check" {
-			path = "/tasks/check/instagram-dm/sync"
+			path = "/tasks/check/recruit/instagram-dm/sync"
 		}
 		h := worker{path: path, mode: mode, token: st.Token}
 		r := httptest.NewRequest("GET", path, nil)

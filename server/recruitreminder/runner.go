@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -106,15 +107,27 @@ func newCheck(svc *sheets.Service, book string, leads [2]string, slack Slack) co
 	}
 }
 
+// URLを変えても台帳の配信予約に使うKindは変えない。
+var cronJobs = map[string]Kind{
+	"/recruit/remind/week":   Week,
+	"/recruit/remind/meal":   Meal,
+	"/recruit/remind/eve":    Eve,
+	"/recruit/remind/follow": Follow,
+	"/recruit/summary":       Summary,
+}
+
+// CronPaths は確認・配信に共通のジョブ経路を返す。
+func CronPaths() []string { return slices.Sorted(maps.Keys(cronJobs)) }
+
 func (c connectionCheck) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	serveJob(rw, r, "/tasks/check/recruit/", func(ctx context.Context, k Kind) (string, int, error) {
+	serveJob(rw, r, "/tasks/check", func(ctx context.Context, k Kind) (string, int, error) {
 		stage, err := c.Check(ctx)
 		return stage, 0, err
 	})
 }
 
 func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
-	serveJob(rw, r, "/tasks/recruit/", func(ctx context.Context, k Kind) (string, int, error) {
+	serveJob(rw, r, "/tasks", func(ctx context.Context, k Kind) (string, int, error) {
 		now := w.now()
 		if Due(now, k) {
 			return w.run(ctx, now, k)
@@ -137,8 +150,8 @@ func serveJob(rw http.ResponseWriter, r *http.Request, prefix string, run func(c
 		return
 	}
 	path, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
-	k := Kind(path)
-	if !ok || !slices.Contains([]Kind{Week, Meal, Eve, Follow, Summary}, k) {
+	k, known := cronJobs[path]
+	if !ok || !known {
 		rw.WriteHeader(http.StatusNotFound)
 		return
 	}

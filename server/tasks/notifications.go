@@ -52,6 +52,6 @@ func RegisterNotifications(cron chi.Router, env func(string) string) {
 			})
 		}
 	}
-	register(env("HUB_DM_MODE"), []string{"/instagram-dm/sync"}, instagramdm.NewHandler)
-	register(env("HUB_RECRUIT_MODE"), []string{"/recruit/week", "/recruit/meal", "/recruit/eve", "/recruit/follow", "/recruit/summary"}, recruitreminder.NewHandler)
+	register(env("HUB_DM_MODE"), []string{instagramdm.CronPath}, instagramdm.NewHandler)
+	register(env("HUB_RECRUIT_MODE"), recruitreminder.CronPaths(), recruitreminder.NewHandler)
 }
